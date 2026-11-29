@@ -974,7 +974,9 @@ TEST_CASE("4.0 layout: Time-domain Native 5.1 leaves front-only stereo rears sil
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] < 0.005);
     CHECK(rms[5] < 0.005);
-    CHECK(status == SpdifEncoder::FilterStatus::TimeDomainNativeBypass);
+    CHECK(status == (input51
+        ? SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown
+        : SpdifEncoder::FilterStatus::TimeDomainNativeBypass));
   }
 }
 
@@ -1145,6 +1147,52 @@ TEST_CASE("4.0 speaker layout: Time-domain Native 5.1 keeps front-only stereo ou
   CHECK(rms[3] < 0.005);
   CHECK(rms[4] < 0.005);
   CHECK(rms[5] < 0.005);
+}
+
+TEST_CASE("4.0 speaker layout: Time-domain Native 5.1 preserves quiet native surrounds below stereo detector threshold")
+{
+  SpdifEncoder::Params p;
+  p.sampleRate = 48000;
+  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+  p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
+  p.foldDownCenterLfeToFront = true;
+  AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
+  av_channel_layout_copy(&p.inLayout, &layout);
+
+  SpdifEncoder enc;
+  const bool ok = enc.Init(p);
+  av_channel_layout_uninit(&p.inLayout);
+  REQUIRE(ok);
+
+  const int fpp = enc.FramesPerPacket();
+  std::vector<float> input(static_cast<size_t>(fpp) * 6, 0.0f);
+  std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
+
+  // The two rear channels are individually below the -80 dBFS detector's
+  // aggregate four-channel RMS threshold. They are nevertheless real input
+  // samples and must not be zeroed by the 4.0 routing path.
+  for (int packet = 0; packet < 12; ++packet)
+  {
+    for (int i = 0; i < fpp; ++i)
+    {
+      const double t = static_cast<double>(packet * fpp + i) / 48000.0;
+      input[static_cast<size_t>(i) * 6 + 0] = 0.20f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+      input[static_cast<size_t>(i) * 6 + 1] = 0.19f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+      input[static_cast<size_t>(i) * 6 + 4] = 0.00012f * static_cast<float>(std::sin(2.0 * kPi * 330.0 * t));
+      input[static_cast<size_t>(i) * 6 + 5] = 0.00012f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
+    }
+    const int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
+                                       burst.data(), static_cast<int>(burst.size()));
+    CHECK(bytes >= 0);
+  }
+
+  float peaks[6]{};
+  float rms[6]{};
+  enc.GetChannelLevels(peaks, rms);
+  CHECK(rms[2] < 0.000001f);
+  CHECK(rms[3] < 0.000001f);
+  CHECK(rms[4] > 0.00003f);
+  CHECK(rms[5] > 0.00003f);
 }
 
 TEST_CASE("4.0 speaker layout: Dual Stereo Copy keeps stereo copy behavior unchanged")

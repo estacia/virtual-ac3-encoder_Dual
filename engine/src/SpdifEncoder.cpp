@@ -800,21 +800,19 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     {
       ApplyTimeDomainUpmix(chunkFrame_);
     }
-    else if (stereoSource && foldDownCenterLfeToFront_)
-    {
-      // Front-only stereo stays on FL/FR. Clear all non-front output planes
-      // explicitly so no resampler matrix or stale samples can create rear motion.
-      for (int ch : { 2, 3, 4, 5 })
-      {
-        float* samples = reinterpret_cast<float*>(chunkFrame_->extended_data[ch]);
-        if (samples) std::fill_n(samples, inputFrames, 0.0f);
-      }
-    }
     else if (foldDownCenterLfeToFront_)
     {
-      // Genuine multichannel content: fold native C/LFE into FL/FR while
-      // preserving native SL/SR as discrete channels.
-      foldDownNativeChannels = true;
+      // In the 4.0 Time-domain Native 5.1 path, never use a short-block RMS
+      // classification to clear output channels. A genuine 5.1 mix can have
+      // quiet/intermittent surrounds; treating one such block as stereo would
+      // mute SL/SR even though those samples are present in the captured PCM.
+      //
+      // For any multichannel input layout, fold only native Center/LFE into
+      // Front L/R and preserve the mapped surround planes exactly as converted.
+      // Stereo carried by a 5.1 endpoint naturally has silent C/LFE/SL/SR planes,
+      // so it still produces front-only output without synthesizing rear audio.
+      // A true 2-channel input layout also maps only to FL/FR and needs no fold.
+      foldDownNativeChannels = (inLayout_.nb_channels > 2);
     }
     haveProcessedChunk = true;
   }
