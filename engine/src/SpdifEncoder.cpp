@@ -788,24 +788,32 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     const bool stereoSource = (inLayout_.nb_channels <= 2) ||
         IsEffectivelyStereo(in, inputFrames, nullptr, nativeProtectionThreshold);
     timeDomainMatrixDetected_ = true;
-    timeDomainMatrixApplied_ = stereoSource;
-    if (stereoSource)
+
+    // With a 4.0 speaker layout, Time-domain Native 5.1 becomes a simple
+    // channel-routing mode rather than a stereo upmixer. Do not derive SL/SR
+    // from the L-R difference: that causes rear activity to vary with stereo
+    // phase/content even though the user only wants the missing C/LFE speakers
+    // redirected to the front pair.
+    const bool applyTimeDomainMatrix = stereoSource && !foldDownCenterLfeToFront_;
+    timeDomainMatrixApplied_ = applyTimeDomainMatrix;
+    if (applyTimeDomainMatrix)
     {
       ApplyTimeDomainUpmix(chunkFrame_);
-      // The Time-domain matrix derives C and LFE from the original stereo.
-      // With no Center/Sub speakers, omit these duplicates: FL/FR already retain
-      // the complete original signal and the difference-derived rears remain active.
-      if (foldDownCenterLfeToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
+    }
+    else if (stereoSource && foldDownCenterLfeToFront_)
+    {
+      // Front-only stereo stays on FL/FR. Clear all non-front output planes
+      // explicitly so no resampler matrix or stale samples can create rear motion.
+      for (int ch : { 2, 3, 4, 5 })
       {
-        std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
-        std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[3]), inputFrames, 0.0f);
-        speakerLayout4_0UpmixActive_ = true;
+        float* samples = reinterpret_cast<float*>(chunkFrame_->extended_data[ch]);
+        if (samples) std::fill_n(samples, inputFrames, 0.0f);
       }
     }
     else if (foldDownCenterLfeToFront_)
     {
-      // This is genuine multichannel content. Fold only its native C/LFE channels;
-      // preserve FL/FR and SL/SR as discrete channels.
+      // Genuine multichannel content: fold native C/LFE into FL/FR while
+      // preserving native SL/SR as discrete channels.
       foldDownNativeChannels = true;
     }
     haveProcessedChunk = true;
