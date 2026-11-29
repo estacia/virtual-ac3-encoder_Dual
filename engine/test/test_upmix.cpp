@@ -1133,7 +1133,7 @@ TEST_CASE("4.0 speaker layout: native 5.1 folds only Center/LFE and preserves Su
   CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 
-TEST_CASE("4.0 speaker layout: Time-domain stereo matrix does not double-add synthetic Center/LFE")
+TEST_CASE("4.0 speaker layout: Time-domain Native 5.1 keeps front-only stereo out of the rears")
 {
   const std::vector<double> rms =
       EncodeTimeDomainNative51Rms(true, false, SpdifEncoder::Upmix::TimeDomainNative51,
@@ -1143,8 +1143,8 @@ TEST_CASE("4.0 speaker layout: Time-domain stereo matrix does not double-add syn
   CHECK(rms[1] > 0.03);
   CHECK(rms[2] < 0.005);
   CHECK(rms[3] < 0.005);
-  CHECK(rms[4] > 0.03);
-  CHECK(rms[5] > 0.03);
+  CHECK(rms[4] < 0.005);
+  CHECK(rms[5] < 0.005);
 }
 
 TEST_CASE("4.0 speaker layout: Dual Stereo Copy keeps stereo copy behavior unchanged")
