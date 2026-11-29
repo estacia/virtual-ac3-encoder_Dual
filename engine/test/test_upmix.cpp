@@ -957,6 +957,47 @@ TEST_CASE("Time-domain Matrix + Native 5.1 Untouched: active native 5.1 matches 
   CHECK(strictStatus == SpdifEncoder::FilterStatus::TimeDomainNativeBypass);
 }
 
+TEST_CASE("4.0 layout: Time-domain Native 5.1 leaves front-only stereo rears silent")
+{
+  // Check both a true stereo endpoint and stereo carried by a 5.1 endpoint.
+  for (const bool input51 : { false, true })
+  {
+    SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+    const std::vector<double> rms =
+        EncodeTimeDomainNative51Rms(input51, false,
+                                    SpdifEncoder::Upmix::TimeDomainNative51,
+                                    1.0f, &status, true);
+    REQUIRE(rms.size() >= 6);
+    CHECK(rms[0] > 0.03);
+    CHECK(rms[1] > 0.03);
+    CHECK(rms[2] < 0.005);
+    CHECK(rms[3] < 0.005);
+    CHECK(rms[4] < 0.005);
+    CHECK(rms[5] < 0.005);
+    CHECK(status == SpdifEncoder::FilterStatus::TimeDomainNativeBypass);
+  }
+}
+
+TEST_CASE("4.0 layout: Time-domain Native 5.1 folds native Center/LFE and preserves native rears")
+{
+  const std::vector<double> baseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> folded =
+      EncodeTimeDomainNative51Rms(true, true,
+                                  SpdifEncoder::Upmix::TimeDomainNative51,
+                                  1.0f, &status, true);
+  REQUIRE(baseline.size() >= 6);
+  REQUIRE(folded.size() >= 6);
+  CHECK(folded[0] > baseline[0]);
+  CHECK(folded[1] > baseline[1]);
+  CHECK(folded[2] < 0.005);
+  CHECK(folded[3] < 0.005);
+  CHECK(std::fabs(folded[4] - baseline[4]) < 0.02);
+  CHECK(std::fabs(folded[5] - baseline[5]) < 0.02);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+}
+
 TEST_CASE("time-domain matrix: LFE is low-passed and calibrated below main channels")
 {
   SpdifEncoder::Params p;
