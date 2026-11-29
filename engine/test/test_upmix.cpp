@@ -974,7 +974,9 @@ TEST_CASE("4.0 layout: Time-domain Native 5.1 leaves front-only stereo rears sil
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] < 0.005);
     CHECK(rms[5] < 0.005);
-    CHECK(status == SpdifEncoder::FilterStatus::TimeDomainNativeBypass);
+    CHECK(status == (input51
+        ? SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown
+        : SpdifEncoder::FilterStatus::TimeDomainNativeBypass));
   }
 }
 
