@@ -788,31 +788,25 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     const bool stereoSource = (inLayout_.nb_channels <= 2) ||
         IsEffectivelyStereo(in, inputFrames, nullptr, nativeProtectionThreshold);
     timeDomainMatrixDetected_ = true;
-
-    // With a 4.0 speaker layout, Time-domain Native 5.1 becomes a simple
-    // channel-routing mode rather than a stereo upmixer. Do not derive SL/SR
-    // from the L-R difference: that causes rear activity to vary with stereo
-    // phase/content even though the user only wants the missing C/LFE speakers
-    // redirected to the front pair.
-    const bool applyTimeDomainMatrix = stereoSource && !foldDownCenterLfeToFront_;
-    timeDomainMatrixApplied_ = applyTimeDomainMatrix;
-    if (applyTimeDomainMatrix)
+    timeDomainMatrixApplied_ = stereoSource;
+    if (stereoSource)
     {
       ApplyTimeDomainUpmix(chunkFrame_);
+      // The Time-domain matrix derives C and LFE from the original stereo.
+      // With no Center/Sub speakers, omit these duplicates: FL/FR already retain
+      // the complete original signal and the difference-derived rears remain active.
+      if (foldDownCenterLfeToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
+      {
+        std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
+        std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[3]), inputFrames, 0.0f);
+        speakerLayout4_0UpmixActive_ = true;
+      }
     }
     else if (foldDownCenterLfeToFront_)
     {
-      // In the 4.0 Time-domain Native 5.1 path, never use a short-block RMS
-      // classification to clear output channels. A genuine 5.1 mix can have
-      // quiet/intermittent surrounds; treating one such block as stereo would
-      // mute SL/SR even though those samples are present in the captured PCM.
-      //
-      // For any multichannel input layout, fold only native Center/LFE into
-      // Front L/R and preserve the mapped surround planes exactly as converted.
-      // Stereo carried by a 5.1 endpoint naturally has silent C/LFE/SL/SR planes,
-      // so it still produces front-only output without synthesizing rear audio.
-      // A true 2-channel input layout also maps only to FL/FR and needs no fold.
-      foldDownNativeChannels = (inLayout_.nb_channels > 2);
+      // This is genuine multichannel content. Fold only its native C/LFE channels;
+      // preserve FL/FR and SL/SR as discrete channels.
+      foldDownNativeChannels = true;
     }
     haveProcessedChunk = true;
   }

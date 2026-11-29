@@ -36,17 +36,3 @@ jobs:
         run: ctest --test-dir engine/build -C Release --output-on-failure
         # The doctest suite already encodes PCM -> AC3 and checks the IEC 61937 burst,
         # so the engine/encoder path is covered without needing a system ffmpeg here.
-
-      - name: Upload tested Windows binaries
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: virtual-ac3-encoder-4ch-stable-fold
-          path: |
-            engine/build/Release/engine.exe
-            engine/build/Release/control_center.exe
-            engine/build/Release/encode_wav.exe
-            engine/build/Release/unit_tests.exe
-            engine/build/Release/*.dll
-          if-no-files-found: error
-          retention-days: 7

@@ -68,8 +68,7 @@ public:
   // - AlwaysFront: forces 3.1 upmixing (Center + Sub/LFE) unconditionally on all inputs
   // - DualStereo: copies FL->SL and FR->SR for stereo content; native multichannel passes through.
   // - In 4.0 speaker layout for DualStereo / TimeDomainNative51, native Center/LFE are folded
-  //   into FL/FR and cleared. TimeDomainNative51 leaves front-only stereo on FL/FR
-  //   without synthesizing difference-derived rear channels; native SL/SR stay untouched.
+  //   into FL/FR and cleared; stereo-derived Center/LFE are omitted to avoid double counting.
   enum class Upmix
   {
     Off,

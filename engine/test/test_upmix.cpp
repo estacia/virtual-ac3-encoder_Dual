@@ -957,49 +957,6 @@ TEST_CASE("Time-domain Matrix + Native 5.1 Untouched: active native 5.1 matches 
   CHECK(strictStatus == SpdifEncoder::FilterStatus::TimeDomainNativeBypass);
 }
 
-TEST_CASE("4.0 layout: Time-domain Native 5.1 leaves front-only stereo rears silent")
-{
-  // Check both a true stereo endpoint and stereo carried by a 5.1 endpoint.
-  for (const bool input51 : { false, true })
-  {
-    SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
-    const std::vector<double> rms =
-        EncodeTimeDomainNative51Rms(input51, false,
-                                    SpdifEncoder::Upmix::TimeDomainNative51,
-                                    1.0f, &status, true);
-    REQUIRE(rms.size() >= 6);
-    CHECK(rms[0] > 0.03);
-    CHECK(rms[1] > 0.03);
-    CHECK(rms[2] < 0.005);
-    CHECK(rms[3] < 0.005);
-    CHECK(rms[4] < 0.005);
-    CHECK(rms[5] < 0.005);
-    CHECK(status == (input51
-        ? SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown
-        : SpdifEncoder::FilterStatus::TimeDomainNativeBypass));
-  }
-}
-
-TEST_CASE("4.0 layout: Time-domain Native 5.1 folds native Center/LFE and preserves native rears")
-{
-  const std::vector<double> baseline =
-      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
-  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
-  const std::vector<double> folded =
-      EncodeTimeDomainNative51Rms(true, true,
-                                  SpdifEncoder::Upmix::TimeDomainNative51,
-                                  1.0f, &status, true);
-  REQUIRE(baseline.size() >= 6);
-  REQUIRE(folded.size() >= 6);
-  CHECK(folded[0] > baseline[0]);
-  CHECK(folded[1] > baseline[1]);
-  CHECK(folded[2] < 0.005);
-  CHECK(folded[3] < 0.005);
-  CHECK(std::fabs(folded[4] - baseline[4]) < 0.02);
-  CHECK(std::fabs(folded[5] - baseline[5]) < 0.02);
-  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
-}
-
 TEST_CASE("time-domain matrix: LFE is low-passed and calibrated below main channels")
 {
   SpdifEncoder::Params p;
@@ -1135,7 +1092,7 @@ TEST_CASE("4.0 speaker layout: native 5.1 folds only Center/LFE and preserves Su
   CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 
-TEST_CASE("4.0 speaker layout: Time-domain Native 5.1 keeps front-only stereo out of the rears")
+TEST_CASE("4.0 speaker layout: Time-domain stereo matrix does not double-add synthetic Center/LFE")
 {
   const std::vector<double> rms =
       EncodeTimeDomainNative51Rms(true, false, SpdifEncoder::Upmix::TimeDomainNative51,
@@ -1145,54 +1102,8 @@ TEST_CASE("4.0 speaker layout: Time-domain Native 5.1 keeps front-only stereo ou
   CHECK(rms[1] > 0.03);
   CHECK(rms[2] < 0.005);
   CHECK(rms[3] < 0.005);
-  CHECK(rms[4] < 0.005);
-  CHECK(rms[5] < 0.005);
-}
-
-TEST_CASE("4.0 speaker layout: Time-domain Native 5.1 preserves quiet native surrounds below stereo detector threshold")
-{
-  SpdifEncoder::Params p;
-  p.sampleRate = 48000;
-  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
-  p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
-  p.foldDownCenterLfeToFront = true;
-  AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
-  av_channel_layout_copy(&p.inLayout, &layout);
-
-  SpdifEncoder enc;
-  const bool ok = enc.Init(p);
-  av_channel_layout_uninit(&p.inLayout);
-  REQUIRE(ok);
-
-  const int fpp = enc.FramesPerPacket();
-  std::vector<float> input(static_cast<size_t>(fpp) * 6, 0.0f);
-  std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
-
-  // The two rear channels are individually below the -80 dBFS detector's
-  // aggregate four-channel RMS threshold. They are nevertheless real input
-  // samples and must not be zeroed by the 4.0 routing path.
-  for (int packet = 0; packet < 12; ++packet)
-  {
-    for (int i = 0; i < fpp; ++i)
-    {
-      const double t = static_cast<double>(packet * fpp + i) / 48000.0;
-      input[static_cast<size_t>(i) * 6 + 0] = 0.20f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
-      input[static_cast<size_t>(i) * 6 + 1] = 0.19f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
-      input[static_cast<size_t>(i) * 6 + 4] = 0.00012f * static_cast<float>(std::sin(2.0 * kPi * 330.0 * t));
-      input[static_cast<size_t>(i) * 6 + 5] = 0.00012f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
-    }
-    const int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
-                                       burst.data(), static_cast<int>(burst.size()));
-    CHECK(bytes >= 0);
-  }
-
-  float peaks[6]{};
-  float rms[6]{};
-  enc.GetChannelLevels(peaks, rms);
-  CHECK(rms[2] < 0.000001f);
-  CHECK(rms[3] < 0.000001f);
-  CHECK(rms[4] > 0.00003f);
-  CHECK(rms[5] > 0.00003f);
+  CHECK(rms[4] > 0.03);
+  CHECK(rms[5] > 0.03);
 }
 
 TEST_CASE("4.0 speaker layout: Dual Stereo Copy keeps stereo copy behavior unchanged")

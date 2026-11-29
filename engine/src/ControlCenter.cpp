@@ -1307,17 +1307,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             }
             if (g_upmixMode == 8)
                 ImGui::TextDisabled("No FFT/FIFO. Stereo content on a 5.1/7.1 endpoint is matrix-upmixed when discrete channels are inactive; native multichannel is preserved (-66 dB threshold, 3 s hold).");
-            else if (g_upmixMode == 9 && g_speakerLayout4_0)
-                ImGui::TextDisabled("No FFT/FIFO. In 4.0 mode, front-only stereo stays on FL/FR (no synthetic rear output); native C/LFE are folded to FL/FR and native SL/SR remain discrete (-80 dB threshold, 3 s hold).");
             else if (g_upmixMode == 9)
-                ImGui::TextDisabled("No FFT/FIFO. Front-only stereo on a 5.1/7.1 endpoint is matrix-upmixed; discrete C/LFE/Surround activity preserves native audio (-80 dB threshold, 3 s hold).");
+                ImGui::TextDisabled("No FFT/FIFO. Also upmixes front-only stereo on a 5.1/7.1 endpoint; discrete C/LFE/Surround activity preserves native audio (-80 dB threshold, 3 s hold).");
 
             if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9) {
                 if (ImGui::Checkbox("4.0 Speaker Layout (No Center / No Subwoofer)", &g_speakerLayout4_0)) {
                     TriggerApplySettings();
                 }
                 if (g_speakerLayout4_0) {
-                    ImGui::TextDisabled("Native 5.1: Center -> FL/FR (-3 dB each); LFE -> FL/FR (ITU +10 dB, then -6 dB per side). Native SL/SR stay discrete. Time-domain Native 5.1 stereo stays FL/FR only; no synthetic rear output.");
+                    ImGui::TextDisabled("Native 5.1: Center -> FL/FR (-3 dB each); LFE -> FL/FR (ITU +10 dB, then -6 dB per side). SL/SR stay discrete. Stereo upmix keeps FL/FR + generated SL/SR and omits synthetic Center/LFE.");
                 } else {
                     ImGui::TextDisabled("5.1 Preserve: Center and LFE stay in their original channels for a system with Center/Sub speakers.");
                 }
