@@ -1098,7 +1098,7 @@ TEST_CASE("4.0 speaker layout: native 5.1 folds only Center/LFE and preserves Su
   CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 
-TEST_CASE("4.0 layout: 5.1 capture uses a fixed native route without content-based rear switching")
+TEST_CASE("4.0 layout: stereo on 5.1 endpoint matrix-upmixes until native discrete audio appears")
 {
   SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
   const std::vector<double> rms =
@@ -1109,10 +1109,73 @@ TEST_CASE("4.0 layout: 5.1 capture uses a fixed native route without content-bas
   CHECK(rms[1] > 0.03);
   CHECK(rms[2] < 0.005);
   CHECK(rms[3] < 0.005);
-  // Front-only PCM in a 5.1 capture layout must not synthesize or switch rear output.
+  CHECK(rms[4] > 0.03);
+  CHECK(rms[5] > 0.03);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+}
+
+TEST_CASE("4.0 layout: native 5.1 lock survives long front-only quiet gaps")
+{
+  SpdifEncoder::Params p;
+  p.sampleRate = 48000;
+  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+  p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
+  p.foldDownCenterLfeToFront = true;
+  AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
+  av_channel_layout_copy(&p.inLayout, &layout);
+
+  SpdifEncoder enc;
+  const bool ok = enc.Init(p);
+  av_channel_layout_uninit(&p.inLayout);
+  REQUIRE(ok);
+
+  const int fpp = enc.FramesPerPacket();
+  std::vector<float> input(static_cast<size_t>(fpp) * 6, 0.0f);
+  std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
+  std::vector<uint8_t> stream;
+
+  // First packet contains real native channels; this must latch native mode.
+  for (int i = 0; i < fpp; ++i)
+  {
+    const double t = static_cast<double>(i) / 48000.0;
+    input[static_cast<size_t>(i) * 6 + 0] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+    input[static_cast<size_t>(i) * 6 + 1] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+    input[static_cast<size_t>(i) * 6 + 2] = 0.12f * static_cast<float>(std::sin(2.0 * kPi * 660.0 * t));
+    input[static_cast<size_t>(i) * 6 + 3] = 0.08f * static_cast<float>(std::sin(2.0 * kPi * 80.0 * t));
+    input[static_cast<size_t>(i) * 6 + 4] = 0.14f * static_cast<float>(std::sin(2.0 * kPi * 330.0 * t));
+    input[static_cast<size_t>(i) * 6 + 5] = 0.13f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
+  }
+  int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
+                               burst.data(), static_cast<int>(burst.size()));
+  if (bytes > 0) stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+
+  // More than 3 seconds of front-only content. The old timed hold would expire
+  // and re-enable matrix rears; the one-way latch must remain native.
+  std::fill(input.begin(), input.end(), 0.0f);
+  for (int packet = 0; packet < 120; ++packet)
+  {
+    for (int i = 0; i < fpp; ++i)
+    {
+      const double t = static_cast<double>(packet * fpp + i) / 48000.0;
+      input[static_cast<size_t>(i) * 6 + 0] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+      input[static_cast<size_t>(i) * 6 + 1] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+    }
+    bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
+                             burst.data(), static_cast<int>(burst.size()));
+    if (bytes > 0) stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+  }
+
+  REQUIRE(stream.size() > static_cast<size_t>(6144) * 4);
+  const std::vector<double> rms =
+      DecodeSpdifAc3Rms(stream.data(), static_cast<int>(stream.size()));
+  REQUIRE(rms.size() >= 6);
+  CHECK(rms[0] > 0.02);
+  CHECK(rms[1] > 0.02);
+  CHECK(rms[2] < 0.005);
+  CHECK(rms[3] < 0.005);
   CHECK(rms[4] < 0.005);
   CHECK(rms[5] < 0.005);
-  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 
 TEST_CASE("4.0 layout: true 2-channel input uses the time-domain matrix and omits synthetic C/LFE")
