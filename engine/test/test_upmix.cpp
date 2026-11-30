@@ -1114,7 +1114,7 @@ TEST_CASE("4.0 layout: stereo on 5.1 endpoint matrix-upmixes until native discre
   CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
 }
 
-TEST_CASE("4.0 layout: native 5.1 lock survives long front-only quiet gaps")
+TEST_CASE("4.0 layout: native 5.1 returns to stereo matrix after 250 ms of discrete-channel silence")
 {
   SpdifEncoder::Params p;
   p.sampleRate = 48000;
@@ -1134,7 +1134,13 @@ TEST_CASE("4.0 layout: native 5.1 lock survives long front-only quiet gaps")
   std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
   std::vector<uint8_t> stream;
 
-  // First packet contains real native channels; this must latch native mode.
+  auto encode = [&]() {
+    const int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
+                                       burst.data(), static_cast<int>(burst.size()));
+    if (bytes > 0) stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+  };
+
+  // A native 5.1 packet must select native routing immediately.
   for (int i = 0; i < fpp; ++i)
   {
     const double t = static_cast<double>(i) / 48000.0;
@@ -1145,24 +1151,23 @@ TEST_CASE("4.0 layout: native 5.1 lock survives long front-only quiet gaps")
     input[static_cast<size_t>(i) * 6 + 4] = 0.14f * static_cast<float>(std::sin(2.0 * kPi * 330.0 * t));
     input[static_cast<size_t>(i) * 6 + 5] = 0.13f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
   }
-  int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
-                               burst.data(), static_cast<int>(burst.size()));
-  if (bytes > 0) stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+  encode();
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 
-  // More than 3 seconds of front-only content. The old timed hold would expire
-  // and re-enable matrix rears; the one-way latch must remain native.
+  // Front-only stereo on the same 5.1 endpoint persists for 384 ms, exceeding
+  // the 250 ms quiet debounce. The last output frame must use matrix-generated rears.
   std::fill(input.begin(), input.end(), 0.0f);
-  for (int packet = 0; packet < 120; ++packet)
+  for (int packet = 0; packet < 12; ++packet)
   {
     for (int i = 0; i < fpp; ++i)
     {
       const double t = static_cast<double>(packet * fpp + i) / 48000.0;
-      input[static_cast<size_t>(i) * 6 + 0] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
-      input[static_cast<size_t>(i) * 6 + 1] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+      input[static_cast<size_t>(i) * 6 + 0] =
+          0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+      input[static_cast<size_t>(i) * 6 + 1] =
+          0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
     }
-    bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
-                             burst.data(), static_cast<int>(burst.size()));
-    if (bytes > 0) stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+    encode();
   }
 
   REQUIRE(stream.size() > static_cast<size_t>(6144) * 4);
@@ -1173,8 +1178,78 @@ TEST_CASE("4.0 layout: native 5.1 lock survives long front-only quiet gaps")
   CHECK(rms[1] > 0.02);
   CHECK(rms[2] < 0.005);
   CHECK(rms[3] < 0.005);
-  CHECK(rms[4] < 0.005);
-  CHECK(rms[5] < 0.005);
+  CHECK(rms[4] > 0.03);
+  CHECK(rms[5] > 0.03);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+}
+
+TEST_CASE("4.0 layout: a short front-only gap does not release native 5.1 routing")
+{
+  SpdifEncoder::Params p;
+  p.sampleRate = 48000;
+  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+  p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
+  p.foldDownCenterLfeToFront = true;
+  AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
+  av_channel_layout_copy(&p.inLayout, &layout);
+
+  SpdifEncoder enc;
+  const bool ok = enc.Init(p);
+  av_channel_layout_uninit(&p.inLayout);
+  REQUIRE(ok);
+
+  const int fpp = enc.FramesPerPacket();
+  std::vector<float> input(static_cast<size_t>(fpp) * 6, 0.0f);
+  std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
+  std::vector<uint8_t> stream;
+  auto encode = [&]() {
+    const int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
+                                       burst.data(), static_cast<int>(burst.size()));
+    if (bytes > 0) stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+  };
+
+  // Enter native mode.
+  for (int i = 0; i < fpp; ++i)
+  {
+    const double t = static_cast<double>(i) / 48000.0;
+    input[static_cast<size_t>(i) * 6 + 0] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+    input[static_cast<size_t>(i) * 6 + 1] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+    input[static_cast<size_t>(i) * 6 + 2] = 0.12f * static_cast<float>(std::sin(2.0 * kPi * 660.0 * t));
+    input[static_cast<size_t>(i) * 6 + 3] = 0.08f * static_cast<float>(std::sin(2.0 * kPi * 80.0 * t));
+    input[static_cast<size_t>(i) * 6 + 4] = 0.14f * static_cast<float>(std::sin(2.0 * kPi * 330.0 * t));
+    input[static_cast<size_t>(i) * 6 + 5] = 0.13f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
+  }
+  encode();
+
+  // 96 ms of front-only audio is shorter than the 250 ms release interval.
+  std::fill(input.begin(), input.end(), 0.0f);
+  for (int packet = 0; packet < 3; ++packet)
+  {
+    for (int i = 0; i < fpp; ++i)
+    {
+      const double t = static_cast<double>(packet * fpp + i) / 48000.0;
+      input[static_cast<size_t>(i) * 6 + 0] =
+          0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+      input[static_cast<size_t>(i) * 6 + 1] =
+          0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+    }
+    encode();
+  }
+
+  // Native rear activity returns before the debounce expires; native route remains selected.
+  for (int i = 0; i < fpp; ++i)
+  {
+    const double t = static_cast<double>(3 * fpp + i) / 48000.0;
+    input[static_cast<size_t>(i) * 6 + 0] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+    input[static_cast<size_t>(i) * 6 + 1] = 0.18f * static_cast<float>(std::sin(2.0 * kPi * 554.0 * t));
+    input[static_cast<size_t>(i) * 6 + 2] = 0.12f * static_cast<float>(std::sin(2.0 * kPi * 660.0 * t));
+    input[static_cast<size_t>(i) * 6 + 3] = 0.08f * static_cast<float>(std::sin(2.0 * kPi * 80.0 * t));
+    input[static_cast<size_t>(i) * 6 + 4] = 0.14f * static_cast<float>(std::sin(2.0 * kPi * 330.0 * t));
+    input[static_cast<size_t>(i) * 6 + 5] = 0.13f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
+  }
+  encode();
+
+  REQUIRE(stream.size() > static_cast<size_t>(6144) * 4);
   CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 

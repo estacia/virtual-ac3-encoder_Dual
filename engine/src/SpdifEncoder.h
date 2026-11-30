@@ -68,8 +68,9 @@ public:
   // - AlwaysFront: forces 3.1 upmixing (Center + Sub/LFE) unconditionally on all inputs
   // - DualStereo: copies FL->SL and FR->SR for stereo content; native multichannel passes through.
   // - In 4.0 layout, native Center and LFE each contribute 50% to both FL and FR.
-  //   TimeDomainNative51 uses a fixed route: 2-channel input is matrix-upmixed; 5.1/7.1
-  //   input starts with matrix rears, then latches native SL/SR after any discrete channel appears.
+  //   TimeDomainNative51 matrix-upmixes stereo in a multichannel endpoint, switches to
+  //   native SL/SR immediately when discrete audio appears, and returns to matrix after
+  //   250 ms of continuous discrete-channel silence. Native SL/SR are never modified.
   enum class Upmix
   {
     Off,
@@ -81,7 +82,7 @@ public:
     AlwaysFront,  // Forced 3.1 on all audio
     DualStereo,   // Direct stereo copy: FL->SL, FR->SR; Center/LFE silent; native 5.1 untouched
     TimeDomain,   // Center/difference-rear + one-pole LFE; auto-detects stereo in multichannel input
-    TimeDomainNative51, // 4.0: matrix until first discrete 5.1 channel, then native route is latched
+    TimeDomainNative51, // 4.0: fast stereo/native switching with a 250 ms native-to-stereo quiet hold
   };
 
   struct Params
@@ -146,12 +147,12 @@ private:
   void ApplyCenterLfeFoldDown(AVFrame* target);
 
   // Dynamic upmix helpers: detect stereo content in a multichannel stream and extract FL+FR.
-  // Detect stereo content inside a multichannel endpoint. The strict Native 5.1
-  // mode supplies a lower threshold so quiet discrete channels still protect
-  // native multichannel material from being matrix-upmixed.
+  // applyNativeHold=false performs only the current-block activity measurement; the
+  // TimeDomainNative51 4.0 route applies its own 250 ms hysteresis/return timer.
   bool IsEffectivelyStereo(const uint8_t* in, int inputFrames,
                            bool* hasDiscreteActivity = nullptr,
-                           double discreteRmsThreshold = 0.0005) const;
+                           double discreteRmsThreshold = 0.0005,
+                           bool applyNativeHold = true) const;
   void ExtractStereo(const uint8_t* in, uint8_t* out, int inputFrames) const;
 
   mutable std::array<std::atomic<float>, 6> peakLevels_{};
@@ -173,7 +174,8 @@ private:
   bool             useDts_ = false;
   bool             timeDomain_ = false;
   bool             timeDomainNative51_ = false; // strict native-channel detection
-  bool             timeDomainNativeLocked_ = false; // one-way native lock for 4.0 TimeDomainNative51
+  bool             timeDomainNativeLocked_ = false; // current native route in 4.0 TimeDomainNative51
+  int              timeDomainNativeQuietFrames_ = 0; // continuous quiet frames before returning to matrix
   bool             timeDomainMatrixDetected_ = false;
   bool             timeDomainMatrixApplied_ = false;
   bool             foldDownCenterLfeToFront_ = false;

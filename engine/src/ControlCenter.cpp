@@ -1300,7 +1300,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 "Dual Stereo Copy (FL->SL / FR->SR, No Upmix, Native 5.1 Untouched)",
                 "Off (Pure Stereo 2.0: Front L/R Only, Center & Sub Silent)",
                 "Time-domain Matrix 5.1 (Auto-detect stereo content; native 5.1 preserved)",
-                "Time-domain Matrix + Native 5.1 (Stable 4.0 Routing)"
+                "Time-domain Matrix + Native 5.1 (Fast 4.0 Switching)"
             };
             if (ImGui::Combo("Stereo Upmix", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
                 TriggerApplySettings();
@@ -1308,14 +1308,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             if (g_upmixMode == 8)
                 ImGui::TextDisabled("No FFT/FIFO. Stereo content on a 5.1/7.1 endpoint is matrix-upmixed when discrete channels are inactive; native multichannel is preserved (-66 dB threshold, 3 s hold).");
             else if (g_upmixMode == 9)
-                ImGui::TextDisabled("4.0 stable routing: stereo is matrix-upmixed until native C/LFE/Surround appears; then native SL/SR is latched until encoder restart. No repeated switching during quiet gaps.");
+                ImGui::TextDisabled("4.0 fast routing: native C/LFE/Surround selects native SL/SR immediately; after 250 ms of continuous discrete-channel silence, stereo matrix rears resume. Short gaps do not switch modes.");
 
             if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9) {
                 if (ImGui::Checkbox("4.0 Speaker Layout (No Center / No Subwoofer)", &g_speakerLayout4_0)) {
                     TriggerApplySettings();
                 }
                 if (g_speakerLayout4_0) {
-                    ImGui::TextDisabled("Native 5.1: Center and LFE each add 50% to both FL/FR; SL/SR pass unchanged. Stereo in a 5.1 endpoint uses matrix rears until any native discrete channel appears, then locks native mode.");
+                    ImGui::TextDisabled("Native 5.1: Center and LFE each add 50% to both FL/FR; native SL/SR pass unchanged. Stereo on a 5.1 endpoint uses matrix rears and resumes within 250 ms after native channels go quiet.");
                 } else {
                     ImGui::TextDisabled("5.1 Preserve: Center and LFE stay in their original channels for a system with Center/Sub speakers.");
                 }
