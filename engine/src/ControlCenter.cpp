@@ -1300,7 +1300,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 "Dual Stereo Copy (FL->SL / FR->SR, No Upmix, Native 5.1 Untouched)",
                 "Off (Pure Stereo 2.0: Front L/R Only, Center & Sub Silent)",
                 "Time-domain Matrix 5.1 (Auto-detect stereo content; native 5.1 preserved)",
-                "Time-domain Matrix + Native 5.1 Untouched (Auto-detect stereo inside 5.1/7.1)"
+                "Time-domain Matrix + Native 5.1 (Fixed 4.0 Routing)"
             };
             if (ImGui::Combo("Stereo Upmix", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
                 TriggerApplySettings();
@@ -1308,14 +1308,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             if (g_upmixMode == 8)
                 ImGui::TextDisabled("No FFT/FIFO. Stereo content on a 5.1/7.1 endpoint is matrix-upmixed when discrete channels are inactive; native multichannel is preserved (-66 dB threshold, 3 s hold).");
             else if (g_upmixMode == 9)
-                ImGui::TextDisabled("No FFT/FIFO. Also upmixes front-only stereo on a 5.1/7.1 endpoint; discrete C/LFE/Surround activity preserves native audio (-80 dB threshold, 3 s hold).");
+                ImGui::TextDisabled("Fixed routing: 2-channel input uses the time-domain matrix; 5.1/7.1 input keeps native SL/SR. No per-block content detector or rear-channel switching.");
 
             if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9) {
                 if (ImGui::Checkbox("4.0 Speaker Layout (No Center / No Subwoofer)", &g_speakerLayout4_0)) {
                     TriggerApplySettings();
                 }
                 if (g_speakerLayout4_0) {
-                    ImGui::TextDisabled("Native 5.1: Center -> FL/FR (-3 dB each); LFE -> FL/FR (ITU +10 dB, then -6 dB per side). SL/SR stay discrete. Stereo upmix keeps FL/FR + generated SL/SR and omits synthetic Center/LFE.");
+                    ImGui::TextDisabled("Native 5.1: Center and LFE each add 50% to both FL/FR; SL/SR pass through unchanged. 2-channel input uses matrix-generated rears; 5.1/7.1 input never auto-switches.");
                 } else {
                     ImGui::TextDisabled("5.1 Preserve: Center and LFE stay in their original channels for a system with Center/Sub speakers.");
                 }
