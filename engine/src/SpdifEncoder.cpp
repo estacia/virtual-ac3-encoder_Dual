@@ -786,8 +786,13 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       bool hasDiscreteActivity = false;
       const double detectionThreshold =
           timeDomainNativeLocked_ ? kNativeExitRms : kNativeEnterRms;
-      IsEffectivelyStereo(in, inputFrames, &hasDiscreteActivity,
-                          detectionThreshold, false);
+      // Do not treat an isolated FL-only or FR-only signal (for example, the
+      // Windows per-speaker test tone) as stereo program material. Matrix
+      // difference decoding would otherwise send that single front channel
+      // into both physical rear speakers.
+      const bool stereoFrontPairActive = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          detectionThreshold, false, true);
 
       if (!timeDomainNativeLocked_)
       {
@@ -812,7 +817,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
           timeDomainNativeQuietFrames_ = 0;
         }
       }
-      stereoSource = !timeDomainNativeLocked_;
+      stereoSource = !timeDomainNativeLocked_ && stereoFrontPairActive;
     }
     else if (!stereoSource)
     {
@@ -1047,7 +1052,8 @@ int SpdifEncoder::WritePacketThunk(void* opaque, const uint8_t* buf, int buf_siz
 bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
                                        bool* hasDiscreteActivity,
                                        double discreteRmsThreshold,
-                                       bool applyNativeHold) const
+                                       bool applyNativeHold,
+                                       bool requireBothFrontChannels) const
 {
   if (hasDiscreteActivity)
     *hasDiscreteActivity = false;
@@ -1065,6 +1071,8 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
   // passed through untouched. The strict Time-domain mode supplies a lower -80 dBFS threshold.
   double discreteSumSq = 0.0;
   double frontSumSq = 0.0;
+  double leftFrontSumSq = 0.0;
+  double rightFrontSumSq = 0.0;
   const int discreteChannels = ch - 2;
 
   if (inSampleFmt_ == AV_SAMPLE_FMT_FLT)
@@ -1074,6 +1082,8 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
     {
       const double fl = f[i * ch + 0];
       const double fr = f[i * ch + 1];
+      leftFrontSumSq += fl * fl;
+      rightFrontSumSq += fr * fr;
       frontSumSq += fl * fl + fr * fr;
       for (int c = 2; c < ch; ++c)
       {
@@ -1089,6 +1099,8 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
     {
       const double fl = s[i * ch + 0] / 32768.0;
       const double fr = s[i * ch + 1] / 32768.0;
+      leftFrontSumSq += fl * fl;
+      rightFrontSumSq += fr * fr;
       frontSumSq += fl * fl + fr * fr;
       for (int c = 2; c < ch; ++c)
       {
@@ -1104,6 +1116,8 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
     {
       const double fl = s[i * ch + 0] / 2147483648.0;
       const double fr = s[i * ch + 1] / 2147483648.0;
+      leftFrontSumSq += fl * fl;
+      rightFrontSumSq += fr * fr;
       frontSumSq += fl * fl + fr * fr;
       for (int c = 2; c < ch; ++c)
       {
@@ -1116,6 +1130,8 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
   const double discreteRms = std::sqrt(discreteSumSq / (inputFrames * discreteChannels));
   const double frontRms = std::sqrt(frontSumSq / (inputFrames * 2));
   constexpr double kFrontActivityThreshold = 0.0005; // ~ -66 dBFS
+  const double leftFrontRms = std::sqrt(leftFrontSumSq / inputFrames);
+  const double rightFrontRms = std::sqrt(rightFrontSumSq / inputFrames);
   const bool discreteActive = discreteRms >= std::max(0.0, discreteRmsThreshold);
   if (hasDiscreteActivity)
     *hasDiscreteActivity = discreteActive;
@@ -1127,6 +1143,14 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
     // in a 5.1 movie, game, or speaker test never flip back into the stereo upmixer.
     if (applyNativeHold)
       multichannelHoldFrames_ = sampleRate_ * 3;
+    effectivelyStereo_ = false;
+    return false;
+  }
+
+  if (requireBothFrontChannels &&
+      (leftFrontRms < kFrontActivityThreshold ||
+       rightFrontRms < kFrontActivityThreshold))
+  {
     effectivelyStereo_ = false;
     return false;
   }

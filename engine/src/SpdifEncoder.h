@@ -152,7 +152,8 @@ private:
   bool IsEffectivelyStereo(const uint8_t* in, int inputFrames,
                            bool* hasDiscreteActivity = nullptr,
                            double discreteRmsThreshold = 0.0005,
-                           bool applyNativeHold = true) const;
+                           bool applyNativeHold = true,
+                           bool requireBothFrontChannels = false) const;
   void ExtractStereo(const uint8_t* in, uint8_t* out, int inputFrames) const;
 
   mutable std::array<std::atomic<float>, 6> peakLevels_{};
