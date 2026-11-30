@@ -152,7 +152,8 @@ private:
   // native multichannel material from being matrix-upmixed.
   bool IsEffectivelyStereo(const uint8_t* in, int inputFrames,
                            bool* hasDiscreteActivity = nullptr,
-                           double discreteRmsThreshold = 0.0005) const;
+                           double discreteRmsThreshold = 0.0005,
+                           bool applyNativeHold = true) const;
   void ExtractStereo(const uint8_t* in, uint8_t* out, int inputFrames) const;
 
   mutable std::array<std::atomic<float>, 6> peakLevels_{};
