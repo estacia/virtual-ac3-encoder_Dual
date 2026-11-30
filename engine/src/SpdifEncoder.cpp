@@ -143,42 +143,27 @@ void SpdifEncoder::ApplyCenterLfeFoldDown(AVFrame* target)
   if (!fl || !fr || !fc || !lfe)
     return;
 
-  // ITU-R BS.775-4 phantom-center fold-down: C is sent to L/R at -3 dB each.
-  constexpr float kCenterToFront = 0.70710678f;
-  // ITU-R BS.775-4 LFE redirection: +10 dB reproduction compensation, then
-  // -6 dB to each of the two front speakers. Net coefficient per front = +4 dB.
-  constexpr float kLfeToEachFront = 1.58489319f;
-  constexpr float kPeakCeiling = 0.95f;
+  // Explicit 4.0 fold-down: send half-amplitude of each missing channel to
+  // each front speaker. No LFE boost or time-varying linked limiter is applied.
+  constexpr float kCenterToEachFront = 0.5f;
+  constexpr float kLfeToEachFront = 0.5f;
+  constexpr float kPeakCeiling = 1.0f;
 
-  float peak = 0.0f;
   for (int i = 0; i < target->nb_samples; ++i)
   {
-    fl[i] += kCenterToFront * fc[i] + kLfeToEachFront * lfe[i];
-    fr[i] += kCenterToFront * fc[i] + kLfeToEachFront * lfe[i];
-    peak = std::max(peak, std::max(std::fabs(fl[i]), std::fabs(fr[i])));
+    const float left = fl[i] +
+        kCenterToEachFront * fc[i] + kLfeToEachFront * lfe[i];
+    const float right = fr[i] +
+        kCenterToEachFront * fc[i] + kLfeToEachFront * lfe[i];
+
+    // Bound only the two summed front samples. SL/SR are never touched or scaled.
+    fl[i] = std::clamp(left, -kPeakCeiling, kPeakCeiling);
+    fr[i] = std::clamp(right, -kPeakCeiling, kPeakCeiling);
   }
 
-  // These channels no longer exist in a 4.0 speaker layout. Clearing them avoids
-  // duplicate playback on a downstream device that still advertises a 5.1 bitstream.
+  // 4.0 has no physical Center or LFE speaker.
   std::fill_n(fc, target->nb_samples, 0.0f);
   std::fill_n(lfe, target->nb_samples, 0.0f);
-
-  // Prevent summed center/LFE peaks from overloading the AC-3/DTS encoder. Attack
-  // is immediate; release is smoothed over 50 ms to avoid rapid block-to-block gain
-  // jumps. No look-ahead, queue, or additional buffering is introduced.
-  const float targetGain = (peak > kPeakCeiling) ? (kPeakCeiling / peak) : 1.0f;
-  const float release = 1.0f - std::exp(
-      -static_cast<float>(target->nb_samples) /
-      (0.050f * static_cast<float>(std::max(1, sampleRate_))));
-  for (int i = 0; i < target->nb_samples; ++i)
-  {
-    if (targetGain < foldDownLimiterGain_)
-      foldDownLimiterGain_ = targetGain;
-    else
-      foldDownLimiterGain_ += release * (targetGain - foldDownLimiterGain_);
-    fl[i] *= foldDownLimiterGain_;
-    fr[i] *= foldDownLimiterGain_;
-  }
 
   speakerFoldDownActive_ = true;
 }
@@ -344,7 +329,6 @@ bool SpdifEncoder::Init(const Params& p)
        p.upmix == Upmix::TimeDomainNative51 || p.upmix == Upmix::DualStereo);
   speakerFoldDownActive_ = false;
   speakerLayout4_0UpmixActive_ = false;
-  foldDownLimiterGain_ = 1.0f;
   lfeFilterState_ = 0.0f;
   useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2);
   dynamicUpmix_ = (wantUpmix && inLayout_.nb_channels > 2);
@@ -468,7 +452,6 @@ void SpdifEncoder::Close()
   foldDownCenterLfeToFront_ = false;
   speakerFoldDownActive_ = false;
   speakerLayout4_0UpmixActive_ = false;
-  foldDownLimiterGain_ = 1.0f;
   lfeFilterState_ = 0.0f;
   dynamicUpmix_ = false;
   alwaysUpmix_ = false;
@@ -778,23 +761,28 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   else if (timeDomain_)
   {
     if (!convertDirect(swr_)) return -1;
-    // Both Time-domain modes inspect actual channel activity, not just endpoint layout.
-    // This allows stereo carried by a 5.1/7.1 virtual endpoint to be matrix-upmixed,
-    // while native multichannel content remains untouched whenever discrete channels
-    // (Center/LFE/Surrounds) are active.
-    // The Native 5.1 Untouched variant uses a lower -80 dBFS RMS threshold (vs -66 dB)
-    // so quiet discrete channels still protect genuine 5.1/7.1 material.
-    const double nativeProtectionThreshold = timeDomainNative51_ ? 0.0001 : 0.0005;
-    const bool stereoSource = (inLayout_.nb_channels <= 2) ||
-        IsEffectivelyStereo(in, inputFrames, nullptr, nativeProtectionThreshold);
+
+    // In fixed 4.0 + Native 5.1 mode, never classify 128-sample chunks by
+    // their instantaneous channel energy. The capture layout determines the
+    // route: true 2-channel input uses the time-domain matrix; 5.1/7.1 input
+    // keeps its native SL/SR channels and folds only C/LFE into FL/FR.
+    // This prevents stereo/native mode changes from making rear output pulse.
+    const bool fixedFourChannelRouting =
+        timeDomainNative51_ && foldDownCenterLfeToFront_;
+    bool stereoSource = (inLayout_.nb_channels <= 2);
+    if (!stereoSource && !fixedFourChannelRouting)
+    {
+      const double nativeProtectionThreshold = timeDomainNative51_ ? 0.0001 : 0.0005;
+      stereoSource = IsEffectivelyStereo(in, inputFrames, nullptr,
+                                         nativeProtectionThreshold);
+    }
+
     timeDomainMatrixDetected_ = true;
     timeDomainMatrixApplied_ = stereoSource;
     if (stereoSource)
     {
       ApplyTimeDomainUpmix(chunkFrame_);
-      // The Time-domain matrix derives C and LFE from the original stereo.
-      // With no Center/Sub speakers, omit these duplicates: FL/FR already retain
-      // the complete original signal and the difference-derived rears remain active.
+      // 4.0 omits synthetic Center/LFE; FL/FR already contain the stereo source.
       if (foldDownCenterLfeToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
       {
         std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
@@ -804,8 +792,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     }
     else if (foldDownCenterLfeToFront_)
     {
-      // This is genuine multichannel content. Fold only its native C/LFE channels;
-      // preserve FL/FR and SL/SR as discrete channels.
+      // Fixed native route: preserve FL/FR and SL/SR; fold only native C/LFE.
       foldDownNativeChannels = true;
     }
     haveProcessedChunk = true;
