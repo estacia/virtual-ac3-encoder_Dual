@@ -69,7 +69,7 @@ public:
   // - DualStereo: copies FL->SL and FR->SR for stereo content; native multichannel passes through.
   // - In 4.0 layout, native Center and LFE each contribute 50% to both FL and FR.
   //   TimeDomainNative51 uses a fixed route: 2-channel input is matrix-upmixed; 5.1/7.1
-  //   input preserves native SL/SR without per-block stereo/native auto-switching.
+  //   input starts with matrix rears, then latches native SL/SR after any discrete channel appears.
   enum class Upmix
   {
     Off,
@@ -81,7 +81,7 @@ public:
     AlwaysFront,  // Forced 3.1 on all audio
     DualStereo,   // Direct stereo copy: FL->SL, FR->SR; Center/LFE silent; native 5.1 untouched
     TimeDomain,   // Center/difference-rear + one-pole LFE; auto-detects stereo in multichannel input
-    TimeDomainNative51, // 4.0: 2ch uses matrix; multichannel preserves native SL/SR and folds C/LFE
+    TimeDomainNative51, // 4.0: matrix until first discrete 5.1 channel, then native route is latched
   };
 
   struct Params
@@ -172,7 +172,8 @@ private:
   bool             useFilter_ = false;
   bool             useDts_ = false;
   bool             timeDomain_ = false;
-  bool             timeDomainNative51_ = false; // content-aware native-channel protection with lower detection threshold
+  bool             timeDomainNative51_ = false; // strict native-channel detection
+  bool             timeDomainNativeLocked_ = false; // one-way native lock for 4.0 TimeDomainNative51
   bool             timeDomainMatrixDetected_ = false;
   bool             timeDomainMatrixApplied_ = false;
   bool             foldDownCenterLfeToFront_ = false;
