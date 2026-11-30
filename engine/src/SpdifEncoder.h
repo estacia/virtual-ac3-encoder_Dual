@@ -147,9 +147,8 @@ private:
   void ApplyCenterLfeFoldDown(AVFrame* target);
 
   // Dynamic upmix helpers: detect stereo content in a multichannel stream and extract FL+FR.
-  // Detect stereo content inside a multichannel endpoint. The strict Native 5.1
-  // mode supplies a lower threshold so quiet discrete channels still protect
-  // native multichannel material from being matrix-upmixed.
+  // applyNativeHold=false performs only the current-block activity measurement; the
+  // TimeDomainNative51 4.0 route applies its own 250 ms hysteresis/return timer.
   bool IsEffectivelyStereo(const uint8_t* in, int inputFrames,
                            bool* hasDiscreteActivity = nullptr,
                            double discreteRmsThreshold = 0.0005,
