@@ -322,6 +322,7 @@ bool SpdifEncoder::Init(const Params& p)
   alwaysUpmix_ = (p.upmix == Upmix::Always || p.upmix == Upmix::AlwaysFront);
   timeDomain_ = isTimeDomain;
   timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51);
+  timeDomainNativeLocked_ = false;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
   foldDownCenterLfeToFront_ = p.foldDownCenterLfeToFront &&
@@ -447,6 +448,7 @@ void SpdifEncoder::Close()
   useDts_ = false;
   timeDomain_ = false;
   timeDomainNative51_ = false;
+  timeDomainNativeLocked_ = false;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
   foldDownCenterLfeToFront_ = false;
@@ -762,15 +764,28 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   {
     if (!convertDirect(swr_)) return -1;
 
-    // In fixed 4.0 + Native 5.1 mode, never classify 128-sample chunks by
-    // their instantaneous channel energy. The capture layout determines the
-    // route: true 2-channel input uses the time-domain matrix; 5.1/7.1 input
-    // keeps its native SL/SR channels and folds only C/LFE into FL/FR.
-    // This prevents stereo/native mode changes from making rear output pulse.
-    const bool fixedFourChannelRouting =
-        timeDomainNative51_ && foldDownCenterLfeToFront_;
+    // In 4.0 + Native 5.1 mode, use a one-way native-layout latch for
+    // multichannel capture endpoints. Start by matrix-upmixing front-only
+    // stereo. Once any discrete C/LFE/Surround channel is detected, lock to
+    // native multichannel until the encoder is reinitialized. This allows
+    // stereo carried by a 5.1 endpoint to use the rears, but prevents quiet
+    // gaps in a real 5.1 program from repeatedly switching back to matrix mode.
+    const bool nativeLatchMode =
+        timeDomainNative51_ && foldDownCenterLfeToFront_ &&
+        inLayout_.nb_channels > 2;
     bool stereoSource = (inLayout_.nb_channels <= 2);
-    if (!stereoSource && !fixedFourChannelRouting)
+    if (nativeLatchMode)
+    {
+      if (!timeDomainNativeLocked_)
+      {
+        bool hasDiscreteActivity = false;
+        IsEffectivelyStereo(in, inputFrames, &hasDiscreteActivity, 0.0001);
+        if (hasDiscreteActivity)
+          timeDomainNativeLocked_ = true;
+      }
+      stereoSource = !timeDomainNativeLocked_;
+    }
+    else if (!stereoSource)
     {
       const double nativeProtectionThreshold = timeDomainNative51_ ? 0.0001 : 0.0005;
       stereoSource = IsEffectivelyStereo(in, inputFrames, nullptr,
@@ -792,7 +807,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     }
     else if (foldDownCenterLfeToFront_)
     {
-      // Fixed native route: preserve FL/FR and SL/SR; fold only native C/LFE.
+      // Native mode is latched: preserve FL/FR and SL/SR; fold only C/LFE.
       foldDownNativeChannels = true;
     }
     haveProcessedChunk = true;
