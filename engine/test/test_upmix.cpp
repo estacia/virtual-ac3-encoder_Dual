@@ -1098,6 +1098,63 @@ TEST_CASE("4.0 speaker layout: native 5.1 folds only Center/LFE and preserves Su
   CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 
+TEST_CASE("4.0 layout: isolated front speaker-test tones do not generate rear channels")
+{
+  auto encodeSingleFront = [](int activeChannel) {
+    SpdifEncoder::Params p;
+    p.sampleRate = 48000;
+    p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+    p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
+    p.foldDownCenterLfeToFront = true;
+    AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
+    av_channel_layout_copy(&p.inLayout, &layout);
+
+    SpdifEncoder enc;
+    const bool ok = enc.Init(p);
+    av_channel_layout_uninit(&p.inLayout);
+    REQUIRE(ok);
+
+    const int fpp = enc.FramesPerPacket();
+    std::vector<float> input(static_cast<size_t>(fpp) * 6, 0.0f);
+    std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
+    std::vector<uint8_t> stream;
+
+    for (int packet = 0; packet < 8; ++packet)
+    {
+      for (int i = 0; i < fpp; ++i)
+      {
+        const double t = static_cast<double>(packet * fpp + i) / 48000.0;
+        input[static_cast<size_t>(i) * 6 + activeChannel] =
+            0.18f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * t));
+      }
+      const int bytes = enc.EncodePacket(
+          reinterpret_cast<const uint8_t*>(input.data()),
+          burst.data(), static_cast<int>(burst.size()));
+      if (bytes > 0)
+        stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+
+      // A single active front channel must remain a direct front-only signal.
+      CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+      std::fill(input.begin(), input.end(), 0.0f);
+    }
+
+    REQUIRE(stream.size() > static_cast<size_t>(6144) * 4);
+    return DecodeSpdifAc3Rms(stream.data(), static_cast<int>(stream.size()));
+  };
+
+  const std::vector<double> leftOnly = encodeSingleFront(0);
+  const std::vector<double> rightOnly = encodeSingleFront(1);
+  REQUIRE(leftOnly.size() >= 6);
+  REQUIRE(rightOnly.size() >= 6);
+
+  CHECK(leftOnly[0] > 0.02);
+  CHECK(rightOnly[1] > 0.02);
+  CHECK(leftOnly[4] < 0.005);
+  CHECK(leftOnly[5] < 0.005);
+  CHECK(rightOnly[4] < 0.005);
+  CHECK(rightOnly[5] < 0.005);
+}
+
 TEST_CASE("4.0 layout: stereo on 5.1 endpoint matrix-upmixes until native discrete audio appears")
 {
   SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
