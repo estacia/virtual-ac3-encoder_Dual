@@ -1045,8 +1045,11 @@ TEST_CASE("4.0 speaker layout: native Center is redirected to Front L/R in both 
     SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
     const std::vector<double> rms = EncodeSingleNative51ChannelRms(mode, 2, &status);
     REQUIRE(rms.size() >= 6);
-    CHECK(rms[0] > 0.03);
-    CHECK(rms[1] > 0.03);
+    CHECK(rms[0] > 0.055);
+    CHECK(rms[0] < 0.10);
+    CHECK(rms[1] > 0.055);
+    CHECK(rms[1] < 0.10);
+    CHECK(std::fabs(rms[0] - rms[1]) < 0.01);
     CHECK(rms[2] < 0.005);
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] < 0.005);
@@ -1063,8 +1066,11 @@ TEST_CASE("4.0 speaker layout: native LFE is redirected to Front L/R in both tar
     SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
     const std::vector<double> rms = EncodeSingleNative51ChannelRms(mode, 3, &status);
     REQUIRE(rms.size() >= 6);
-    CHECK(rms[0] > 0.03);
-    CHECK(rms[1] > 0.03);
+    CHECK(rms[0] > 0.055);
+    CHECK(rms[0] < 0.10);
+    CHECK(rms[1] > 0.055);
+    CHECK(rms[1] < 0.10);
+    CHECK(std::fabs(rms[0] - rms[1]) < 0.01);
     CHECK(rms[2] < 0.005);
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] < 0.005);
@@ -1092,11 +1098,29 @@ TEST_CASE("4.0 speaker layout: native 5.1 folds only Center/LFE and preserves Su
   CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
 }
 
-TEST_CASE("4.0 speaker layout: Time-domain stereo matrix does not double-add synthetic Center/LFE")
+TEST_CASE("4.0 layout: 5.1 capture uses a fixed native route without content-based rear switching")
 {
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
   const std::vector<double> rms =
       EncodeTimeDomainNative51Rms(true, false, SpdifEncoder::Upmix::TimeDomainNative51,
-                                  1.0f, nullptr, true);
+                                  1.0f, &status, true);
+  REQUIRE(rms.size() >= 6);
+  CHECK(rms[0] > 0.03);
+  CHECK(rms[1] > 0.03);
+  CHECK(rms[2] < 0.005);
+  CHECK(rms[3] < 0.005);
+  // Front-only PCM in a 5.1 capture layout must not synthesize or switch rear output.
+  CHECK(rms[4] < 0.005);
+  CHECK(rms[5] < 0.005);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+}
+
+TEST_CASE("4.0 layout: true 2-channel input uses the time-domain matrix and omits synthetic C/LFE")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> rms =
+      EncodeTimeDomainNative51Rms(false, false, SpdifEncoder::Upmix::TimeDomainNative51,
+                                  1.0f, &status, true);
   REQUIRE(rms.size() >= 6);
   CHECK(rms[0] > 0.03);
   CHECK(rms[1] > 0.03);
@@ -1104,6 +1128,7 @@ TEST_CASE("4.0 speaker layout: Time-domain stereo matrix does not double-add syn
   CHECK(rms[3] < 0.005);
   CHECK(rms[4] > 0.03);
   CHECK(rms[5] > 0.03);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
 }
 
 TEST_CASE("4.0 speaker layout: Dual Stereo Copy keeps stereo copy behavior unchanged")
