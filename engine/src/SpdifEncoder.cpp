@@ -700,9 +700,9 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   else if (dynamicUpmix_)
   {
     bool hasDiscreteActivity = false;
-    // Preserve the historical Always behavior (no activity scan) unless 4.0
-    // routing is enabled. In 4.0 mode Always must inspect native C/LFE/Surround
-    // activity so real 5.1 is preserved and only its missing-speaker channels fold down.
+    // Preserve the historical Always behavior (no activity scan) unless a
+    // centerless speaker layout is enabled. In 4.1/4.0 mode Always inspects native
+    // C/LFE/Surround activity so native channels are preserved before the layout fold-down.
     bool detectedStereo = true;
     if (!alwaysUpmix_ || foldDownCenterToFront_)
       detectedStereo = IsEffectivelyStereo(
@@ -710,12 +710,12 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
           foldDownCenterToFront_ ? 0.0001 : 0.0005);
     const bool stereoSource = alwaysUpmix_ || detectedStereo;
 
-    // In 4.0 mode, even Always Surround preserves a genuine multichannel source
-    // instead of discarding its native Center/LFE and rear channels to rebuild from FL/FR.
+    // In either centerless layout, Always Surround preserves genuine multichannel
+    // sources rather than rebuilding them from FL/FR and losing native channels.
     // It still forces the surround filter for stereo/front-only content.
-    const bool preserveNativeFor4_0 = foldDownCenterToFront_ &&
+    const bool preserveNativeForCenterlessLayout = foldDownCenterToFront_ &&
         alwaysUpmix_ && hasDiscreteActivity;
-    if ((!alwaysUpmix_ && hasDiscreteActivity) || preserveNativeFor4_0)
+    if ((!alwaysUpmix_ && hasDiscreteActivity) || preserveNativeForCenterlessLayout)
     {
       if (!dynamicFilterBypassed_)
       {
@@ -769,13 +769,14 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   {
     if (!convertDirect(swr_)) return -1;
 
-    // In 4.0 + Native 5.1 mode, route selection is reversible and uses
+    // In centerless + Native 5.1 mode, route selection is reversible and uses
     // asymmetric thresholds plus a short quiet debounce:
     //   - enter native immediately at -80 dBFS discrete RMS;
     //   - remain native while discrete audio is above -86 dBFS;
     //   - return to stereo matrix after 250 ms of continuous quiet.
     // This replaces the previous one-way latch / 3-second detector hold.
-    // The native branch folds only C/LFE into FL/FR; SL/SR pass through untouched.
+    // The native branch folds the missing Center into FL/FR; 4.0 additionally folds LFE.
+    // Native SL/SR always pass through untouched.
     const bool nativeAutoMode =
         timeDomainNative51_ && foldDownCenterToFront_ &&
         inLayout_.nb_channels > 2;
@@ -847,8 +848,8 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     }
     else if (foldDownCenterToFront_)
     {
-      // Native 5.1: fold only the missing Center into both fronts in 4.1;
-      // 4.0 additionally folds LFE. Native LFE (4.1) and SL/SR remain intact.
+      // Native 5.1: fold the missing Center into both fronts; 4.0 additionally
+      // folds LFE. Native LFE (4.1) and SL/SR remain intact.
       foldDownNativeChannels = true;
     }
     haveProcessedChunk = true;

@@ -267,6 +267,48 @@ std::vector<double> EncodeTimeDomainNative51Rms(bool input51, bool native51, Spd
   return DecodeSpdifAc3Rms(stream.data(), static_cast<int>(stream.size()));
 }
 
+std::vector<double> EncodeStereoBassUpmixRms(SpdifEncoder::Upmix mode,
+                                             SpdifEncoder::FilterStatus* finalStatus = nullptr)
+{
+  SpdifEncoder::Params p;
+  p.sampleRate = 48000;
+  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+  p.upmix = mode;
+  p.foldDownCenterToFront = true;
+  p.foldDownLfeToFront = false;
+  av_channel_layout_default(&p.inLayout, 2);
+
+  SpdifEncoder enc;
+  const bool ok = enc.Init(p);
+  av_channel_layout_uninit(&p.inLayout);
+  REQUIRE(ok);
+
+  const int fpp = enc.FramesPerPacket();
+  std::vector<float> input(static_cast<size_t>(fpp) * 2, 0.0f);
+  std::vector<uint8_t> burst(SpdifEncoder::kMaxBytesPerPacket);
+  std::vector<uint8_t> stream;
+  for (int packet = 0; packet < 24; ++packet)
+  {
+    for (int i = 0; i < fpp; ++i)
+    {
+      const double t = static_cast<double>(packet * fpp + i) / 48000.0;
+      input[static_cast<size_t>(i) * 2] =
+          0.25f * static_cast<float>(std::sin(2.0 * kPi * 80.0 * t));
+      input[static_cast<size_t>(i) * 2 + 1] =
+          0.25f * static_cast<float>(std::sin(2.0 * kPi * 100.0 * t));
+    }
+    const int bytes = enc.EncodePacket(reinterpret_cast<const uint8_t*>(input.data()),
+                                       burst.data(), static_cast<int>(burst.size()));
+    if (bytes > 0)
+      stream.insert(stream.end(), burst.data(), burst.data() + bytes);
+  }
+
+  if (finalStatus)
+    *finalStatus = enc.GetFilterStatus();
+  REQUIRE(stream.size() > static_cast<size_t>(6144) * 4);
+  return DecodeSpdifAc3Rms(stream.data(), static_cast<int>(stream.size()));
+}
+
 std::vector<double> EncodeSingleNative51ChannelRms(SpdifEncoder::Upmix mode, int activeChannel,
                                                          SpdifEncoder::FilterStatus* finalStatus = nullptr)
 {
@@ -1127,8 +1169,7 @@ TEST_CASE("4.1 speaker layout: stereo matrix omits synthetic Center but retains 
 {
   SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
   const std::vector<double> rms =
-      EncodeTimeDomainNative51Rms(false, false, SpdifEncoder::Upmix::TimeDomainNative51,
-                                  1.0f, &status, false, true);
+      EncodeStereoBassUpmixRms(SpdifEncoder::Upmix::TimeDomainNative51, &status);
   REQUIRE(rms.size() >= 6);
 
   CHECK(rms[0] > 0.03);
@@ -1144,8 +1185,7 @@ TEST_CASE("4.1 speaker layout: Dynamic Surround keeps generated LFE and omits Ce
 {
   SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
   const std::vector<double> rms =
-      EncodeTimeDomainNative51Rms(false, false, SpdifEncoder::Upmix::Surround,
-                                  1.0f, &status, false, true);
+      EncodeStereoBassUpmixRms(SpdifEncoder::Upmix::Surround, &status);
   REQUIRE(rms.size() >= 6);
 
   CHECK(rms[0] > 0.03);
@@ -1165,7 +1205,7 @@ TEST_CASE("4.0 layout: isolated front speaker-test tones do not generate rear ch
     p.inSampleFmt = AV_SAMPLE_FMT_FLT;
     p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
     p.foldDownCenterToFront = true;
-  p.foldDownLfeToFront = true;
+    p.foldDownLfeToFront = true;
     AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
     av_channel_layout_copy(&p.inLayout, &layout);
 
