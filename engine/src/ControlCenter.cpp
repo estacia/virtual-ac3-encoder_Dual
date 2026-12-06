@@ -91,7 +91,7 @@ int g_latencyPreset = 2; // 0=Extreme, 1=Fast, 2=Balanced, 3=Safe, 4=Relaxed
 int g_safeFrames = 128;
 bool g_useCustomSafeFrames = false;
 int g_upmixMode = 0; // 0=Dynamic, 6=Dual Stereo, 7=Off, 8=Time-domain Matrix, 9=Matrix + Native 5.1 Untouched
-bool g_speakerLayout4_0 = true; // no Center/Sub; apply 4.0 routing to Dynamic, Always, Dual Stereo and Time-domain Native modes
+int g_speakerLayout = 2; // 0=5.1, 1=4.1 (no Center), 2=4.0 (no Center/Sub)
 bool g_loopback = true;
 bool g_outAutoSpdif = true;
 int  g_reloadId = 1;
@@ -436,7 +436,8 @@ void SaveConfiguration(int reloadId = 0) {
 
     const char* upmixes[] = {"dynamic", "front", "3.0", "2.1", "always", "always_front", "dual_stereo", "off", "time_domain", "time_domain_51"};
     cfg["upmix"] = upmixes[std::clamp(g_upmixMode, 0, 9)];
-    cfg["speaker_layout"] = g_speakerLayout4_0 ? "4.0" : "5.1";
+    const char* speakerLayouts[] = {"5.1", "4.1", "4.0"};
+    cfg["speaker_layout"] = speakerLayouts[std::clamp(g_speakerLayout, 0, 2)];
 
     WriteKvAtomic(g_configPath, cfg);
     WriteControlFile(false, reloadId);
@@ -518,8 +519,12 @@ void LoadConfiguration() {
     else g_upmixMode = 0; // dynamic surround (or legacy "surround")
 
     const std::string speakerLayout = cfg["speaker_layout"];
-    g_speakerLayout4_0 = speakerLayout.empty() || speakerLayout == "4.0" ||
-                         speakerLayout == "4" || speakerLayout == "no_center_sub";
+    if (speakerLayout == "5.1")
+        g_speakerLayout = 0;
+    else if (speakerLayout == "4.1" || speakerLayout == "4_1" || speakerLayout == "no_center")
+        g_speakerLayout = 1;
+    else
+        g_speakerLayout = 2; // Empty/legacy config defaults to the existing 4.0 layout.
 
     // Read control gains
     std::ifstream in{std::filesystem::path(g_controlPath)};
@@ -1128,8 +1133,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                     case 6: filterLabel = "Time-domain Matrix - waiting for input"; break;
                     case 7: filterLabel = "Time-domain Matrix active (stereo detected)"; break;
                     case 8: filterLabel = "Native 5.1/7.1 preserved (matrix bypassed)"; break;
-                    case 9: filterLabel = "4.0 fold-down active (Center/LFE redirected to FL/FR)"; break;
-                    case 10: filterLabel = "4.0 surround upmix active (Center/LFE omitted)"; break;
+                    case 9: filterLabel = "Center fold-down active (LFE handling follows 4.1/4.0 layout)"; break;
+                    case 10: filterLabel = "Centerless surround upmix active (LFE follows 4.1/4.0 layout)"; break;
                     default: break;
                 }
                 ImGui::Text("Upmix processing: %s", filterLabel);
@@ -1300,7 +1305,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 "Dual Stereo Copy (FL->SL / FR->SR, No Upmix, Native 5.1 Untouched)",
                 "Off (Pure Stereo 2.0: Front L/R Only, Center & Sub Silent)",
                 "Time-domain Matrix 5.1 (Auto-detect stereo content; native 5.1 preserved)",
-                "Time-domain Matrix + Native 5.1 (Fast 4.0 Switching)"
+                "Time-domain Matrix + Native 5.1 (Fast 4.0/4.1 Switching)"
             };
             if (ImGui::Combo("Stereo Upmix", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
                 TriggerApplySettings();
@@ -1308,17 +1313,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             if (g_upmixMode == 8)
                 ImGui::TextDisabled("No FFT/FIFO. Stereo content on a 5.1/7.1 endpoint is matrix-upmixed when discrete channels are inactive; native multichannel is preserved (-66 dB threshold, 3 s hold).");
             else if (g_upmixMode == 9)
-                ImGui::TextDisabled("4.0 fast routing: native C/LFE/Surround selects native SL/SR immediately; matrix rears resume after 250 ms of discrete-channel silence. Stereo matrix requires both FL and FR active; isolated Windows speaker-test tones stay front-only.");
+                ImGui::TextDisabled("Centerless 4.0/4.1 routing: native C/LFE/Surround selects native SL/SR immediately; matrix rears resume after 250 ms of discrete-channel silence. Stereo matrix requires both FL and FR active; isolated Windows speaker-test tones stay front-only.");
 
             if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9) {
-                if (ImGui::Checkbox("4.0 Speaker Layout (No Center / No Subwoofer)", &g_speakerLayout4_0)) {
+                const char* speakerLayouts[] = {
+                    "5.1 (Center + Subwoofer)",
+                    "4.1 (No Center; Subwoofer enabled)",
+                    "4.0 (No Center / No Subwoofer)"
+                };
+                if (ImGui::Combo("Speaker Layout", &g_speakerLayout, speakerLayouts, IM_ARRAYSIZE(speakerLayouts))) {
                     TriggerApplySettings();
                 }
-                if (g_speakerLayout4_0) {
-                    ImGui::TextDisabled("Native 5.1: Center and LFE each add 50% to both FL/FR; native SL/SR pass unchanged. Stereo matrix rears require simultaneous FL/FR activity, so isolated front speaker tests remain front-only.");
+                if (g_speakerLayout == 0) {
+                    ImGui::TextDisabled("5.1 Preserve: native Center, LFE and SL/SR remain in their original channels.");
+                } else if (g_speakerLayout == 1) {
+                    ImGui::TextDisabled("4.1: native Center adds 50% to both FL/FR; native LFE and SL/SR remain unchanged. Stereo matrix omits synthetic Center but keeps generated LFE.");
                 } else {
-                    ImGui::TextDisabled("5.1 Preserve: Center and LFE stay in their original channels for a system with Center/Sub speakers.");
+                    ImGui::TextDisabled("4.0: native Center and LFE each add 50% to both FL/FR; Center/LFE output channels are cleared. Native SL/SR remain unchanged.");
                 }
+                ImGui::TextDisabled("For stereo matrix upmix, Center is omitted in both 4.1 and 4.0; the LFE channel is retained only in 4.1.");
             }
 
             ImGui::Spacing();

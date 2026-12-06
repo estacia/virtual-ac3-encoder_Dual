@@ -158,13 +158,15 @@ std::vector<double> AntiPhaseSurroundRms(SpdifEncoder::Upmix mode)
 }
 
 
-std::vector<double> EncodeDualStereoRms(bool input51, bool native51, bool foldDown4_0 = false)
+std::vector<double> EncodeDualStereoRms(bool input51, bool native51,
+                                        bool foldDown4_0 = false, bool foldDown4_1 = false)
 {
   SpdifEncoder::Params p;
   p.sampleRate = 48000;
   p.inSampleFmt = AV_SAMPLE_FMT_FLT;
   p.upmix = SpdifEncoder::Upmix::DualStereo;
-  p.foldDownCenterLfeToFront = foldDown4_0;
+  p.foldDownCenterToFront = foldDown4_0 || foldDown4_1;
+  p.foldDownLfeToFront = foldDown4_0;
   if (input51)
   {
     AVChannelLayout lay51 = AV_CHANNEL_LAYOUT_5POINT1_BACK;
@@ -211,13 +213,15 @@ std::vector<double> EncodeDualStereoRms(bool input51, bool native51, bool foldDo
 std::vector<double> EncodeTimeDomainNative51Rms(bool input51, bool native51, SpdifEncoder::Upmix mode,
                                                 float discreteScale = 1.0f,
                                                 SpdifEncoder::FilterStatus* finalStatus = nullptr,
-                                                bool foldDown4_0 = false)
+                                                bool foldDown4_0 = false,
+                                                bool foldDown4_1 = false)
 {
   SpdifEncoder::Params p;
   p.sampleRate = 48000;
   p.inSampleFmt = AV_SAMPLE_FMT_FLT;
   p.upmix = mode;
-  p.foldDownCenterLfeToFront = foldDown4_0;
+  p.foldDownCenterToFront = foldDown4_0 || foldDown4_1;
+  p.foldDownLfeToFront = foldDown4_0;
   if (input51)
   {
     AVChannelLayout lay51 = AV_CHANNEL_LAYOUT_5POINT1_BACK;
@@ -270,7 +274,8 @@ std::vector<double> EncodeSingleNative51ChannelRms(SpdifEncoder::Upmix mode, int
   p.sampleRate = 48000;
   p.inSampleFmt = AV_SAMPLE_FMT_FLT;
   p.upmix = mode;
-  p.foldDownCenterLfeToFront = true;
+  p.foldDownCenterToFront = true;
+  p.foldDownLfeToFront = true;
   AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
   av_channel_layout_copy(&p.inLayout, &layout);
 
@@ -1054,7 +1059,7 @@ TEST_CASE("4.0 speaker layout: native Center is redirected to Front L/R in both 
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] < 0.005);
     CHECK(rms[5] < 0.005);
-    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
   }
 }
 
@@ -1075,7 +1080,7 @@ TEST_CASE("4.0 speaker layout: native LFE is redirected to Front L/R in both tar
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] < 0.005);
     CHECK(rms[5] < 0.005);
-    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
   }
 }
 
@@ -1095,7 +1100,61 @@ TEST_CASE("4.0 speaker layout: native 5.1 folds only Center/LFE and preserves Su
   CHECK(folded[3] < 0.005);
   CHECK(std::fabs(folded[4] - baseline[4]) < 0.02);
   CHECK(std::fabs(folded[5] - baseline[5]) < 0.02);
-  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
+}
+
+TEST_CASE("4.1 speaker layout: native Center folds down while LFE and Surrounds are preserved")
+{
+  const std::vector<double> baseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> folded =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::TimeDomainNative51,
+                                  1.0f, &status, false, true);
+  REQUIRE(baseline.size() >= 6);
+  REQUIRE(folded.size() >= 6);
+
+  CHECK(folded[0] > baseline[0]);
+  CHECK(folded[1] > baseline[1]);
+  CHECK(folded[2] < 0.005); // no Center speaker
+  CHECK(std::fabs(folded[3] - baseline[3]) < 0.02); // native LFE retained
+  CHECK(std::fabs(folded[4] - baseline[4]) < 0.02);
+  CHECK(std::fabs(folded[5] - baseline[5]) < 0.02);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
+}
+
+TEST_CASE("4.1 speaker layout: stereo matrix omits synthetic Center but retains generated LFE")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> rms =
+      EncodeTimeDomainNative51Rms(false, false, SpdifEncoder::Upmix::TimeDomainNative51,
+                                  1.0f, &status, false, true);
+  REQUIRE(rms.size() >= 6);
+
+  CHECK(rms[0] > 0.03);
+  CHECK(rms[1] > 0.03);
+  CHECK(rms[2] < 0.005);
+  CHECK(rms[3] > 0.005);
+  CHECK(rms[4] > 0.03);
+  CHECK(rms[5] > 0.03);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
+}
+
+TEST_CASE("4.1 speaker layout: Dynamic Surround keeps generated LFE and omits Center")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> rms =
+      EncodeTimeDomainNative51Rms(false, false, SpdifEncoder::Upmix::Surround,
+                                  1.0f, &status, false, true);
+  REQUIRE(rms.size() >= 6);
+
+  CHECK(rms[0] > 0.03);
+  CHECK(rms[1] > 0.03);
+  CHECK(rms[2] < 0.005);
+  CHECK(rms[3] > 0.005);
+  CHECK(rms[4] > 0.03);
+  CHECK(rms[5] > 0.03);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
 }
 
 TEST_CASE("4.0 layout: isolated front speaker-test tones do not generate rear channels")
@@ -1105,7 +1164,8 @@ TEST_CASE("4.0 layout: isolated front speaker-test tones do not generate rear ch
     p.sampleRate = 48000;
     p.inSampleFmt = AV_SAMPLE_FMT_FLT;
     p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
-    p.foldDownCenterLfeToFront = true;
+    p.foldDownCenterToFront = true;
+  p.foldDownLfeToFront = true;
     AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
     av_channel_layout_copy(&p.inLayout, &layout);
 
@@ -1134,7 +1194,7 @@ TEST_CASE("4.0 layout: isolated front speaker-test tones do not generate rear ch
         stream.insert(stream.end(), burst.data(), burst.data() + bytes);
 
       // A single active front channel must remain a direct front-only signal.
-      CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+      CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
       std::fill(input.begin(), input.end(), 0.0f);
     }
 
@@ -1168,7 +1228,7 @@ TEST_CASE("4.0 layout: stereo on 5.1 endpoint matrix-upmixes until native discre
   CHECK(rms[3] < 0.005);
   CHECK(rms[4] > 0.03);
   CHECK(rms[5] > 0.03);
-  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
 }
 
 TEST_CASE("4.0 layout: native 5.1 returns to stereo matrix after 250 ms of discrete-channel silence")
@@ -1177,7 +1237,8 @@ TEST_CASE("4.0 layout: native 5.1 returns to stereo matrix after 250 ms of discr
   p.sampleRate = 48000;
   p.inSampleFmt = AV_SAMPLE_FMT_FLT;
   p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
-  p.foldDownCenterLfeToFront = true;
+  p.foldDownCenterToFront = true;
+  p.foldDownLfeToFront = true;
   AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
   av_channel_layout_copy(&p.inLayout, &layout);
 
@@ -1209,7 +1270,7 @@ TEST_CASE("4.0 layout: native 5.1 returns to stereo matrix after 250 ms of discr
     input[static_cast<size_t>(i) * 6 + 5] = 0.13f * static_cast<float>(std::sin(2.0 * kPi * 392.0 * t));
   }
   encode();
-  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
 
   // Front-only stereo on the same 5.1 endpoint persists for 384 ms, exceeding
   // the 250 ms quiet debounce. The last output frame must use matrix-generated rears.
@@ -1237,7 +1298,7 @@ TEST_CASE("4.0 layout: native 5.1 returns to stereo matrix after 250 ms of discr
   CHECK(rms[3] < 0.005);
   CHECK(rms[4] > 0.03);
   CHECK(rms[5] > 0.03);
-  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
 }
 
 TEST_CASE("4.0 layout: a short front-only gap does not release native 5.1 routing")
@@ -1246,7 +1307,8 @@ TEST_CASE("4.0 layout: a short front-only gap does not release native 5.1 routin
   p.sampleRate = 48000;
   p.inSampleFmt = AV_SAMPLE_FMT_FLT;
   p.upmix = SpdifEncoder::Upmix::TimeDomainNative51;
-  p.foldDownCenterLfeToFront = true;
+  p.foldDownCenterToFront = true;
+  p.foldDownLfeToFront = true;
   AVChannelLayout layout = AV_CHANNEL_LAYOUT_5POINT1_BACK;
   av_channel_layout_copy(&p.inLayout, &layout);
 
@@ -1307,7 +1369,7 @@ TEST_CASE("4.0 layout: a short front-only gap does not release native 5.1 routin
   encode();
 
   REQUIRE(stream.size() > static_cast<size_t>(6144) * 4);
-  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
 }
 
 TEST_CASE("4.0 layout: true 2-channel input uses the time-domain matrix and omits synthetic C/LFE")
@@ -1323,7 +1385,7 @@ TEST_CASE("4.0 layout: true 2-channel input uses the time-domain matrix and omit
   CHECK(rms[3] < 0.005);
   CHECK(rms[4] > 0.03);
   CHECK(rms[5] > 0.03);
-  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+  CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
 }
 
 TEST_CASE("4.0 speaker layout: Dual Stereo Copy keeps stereo copy behavior unchanged")
@@ -1355,7 +1417,7 @@ TEST_CASE("4.0 layout: Dynamic and Always Surround stereo upmix keep four speake
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] > baseline[4] + 0.001);
     CHECK(rms[5] > baseline[5] + 0.001);
-    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
   }
 }
 
@@ -1376,7 +1438,7 @@ TEST_CASE("4.0 layout: Dynamic and Always Surround upmix stereo carried by a 5.1
     CHECK(rms[3] < 0.005);
     CHECK(rms[4] > baseline[4] + 0.001);
     CHECK(rms[5] > baseline[5] + 0.001);
-    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0Upmix);
+    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
   }
 }
 
@@ -1397,6 +1459,6 @@ TEST_CASE("4.0 layout: Dynamic and Always Surround redirect native Center/LFE an
     CHECK(folded[3] < 0.005);
     CHECK(std::fabs(folded[4] - baseline[4]) < 0.02);
     CHECK(std::fabs(folded[5] - baseline[5]) < 0.02);
-    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayout4_0FoldDown);
+    CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
   }
 }

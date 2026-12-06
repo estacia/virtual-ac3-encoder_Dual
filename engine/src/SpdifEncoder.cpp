@@ -47,9 +47,9 @@ void SpdifEncoder::GetChannelLevels(float outPeaks[6], float outRms[6]) const
 SpdifEncoder::FilterStatus SpdifEncoder::GetFilterStatus() const
 {
   if (speakerFoldDownActive_)
-    return FilterStatus::SpeakerLayout4_0FoldDown;
-  if (speakerLayout4_0UpmixActive_)
-    return FilterStatus::SpeakerLayout4_0Upmix;
+    return FilterStatus::SpeakerLayoutCenterFoldDown;
+  if (speakerLayoutUpmixActive_)
+    return FilterStatus::SpeakerLayoutCenterlessUpmix;
   if (timeDomain_)
   {
     if (!timeDomainMatrixDetected_)
@@ -130,7 +130,7 @@ void SpdifEncoder::ApplyTimeDomainUpmix(AVFrame* target)
   }
 }
 
-void SpdifEncoder::ApplyCenterLfeFoldDown(AVFrame* target)
+void SpdifEncoder::ApplySpeakerLayoutFoldDown(AVFrame* target)
 {
   if (!target || !target->extended_data || !codecCtx_ ||
       codecCtx_->ch_layout.nb_channels < 6)
@@ -143,27 +143,27 @@ void SpdifEncoder::ApplyCenterLfeFoldDown(AVFrame* target)
   if (!fl || !fr || !fc || !lfe)
     return;
 
-  // Explicit 4.0 fold-down: send half-amplitude of each missing channel to
-  // each front speaker. No LFE boost or time-varying linked limiter is applied.
+  // Centerless layouts fold half-amplitude Center into both fronts. The LFE
+  // channel is retained in 4.1 and folded into the fronts only in 4.0.
   constexpr float kCenterToEachFront = 0.5f;
   constexpr float kLfeToEachFront = 0.5f;
   constexpr float kPeakCeiling = 1.0f;
 
   for (int i = 0; i < target->nb_samples; ++i)
   {
-    const float left = fl[i] +
-        kCenterToEachFront * fc[i] + kLfeToEachFront * lfe[i];
-    const float right = fr[i] +
-        kCenterToEachFront * fc[i] + kLfeToEachFront * lfe[i];
+    const float lfeToFront = foldDownLfeToFront_ ? kLfeToEachFront * lfe[i] : 0.0f;
+    const float left = fl[i] + kCenterToEachFront * fc[i] + lfeToFront;
+    const float right = fr[i] + kCenterToEachFront * fc[i] + lfeToFront;
 
-    // Bound only the two summed front samples. SL/SR are never touched or scaled.
+    // Bound only the two summed front samples. Native SL/SR are never touched.
     fl[i] = std::clamp(left, -kPeakCeiling, kPeakCeiling);
     fr[i] = std::clamp(right, -kPeakCeiling, kPeakCeiling);
   }
 
-  // 4.0 has no physical Center or LFE speaker.
+  // Both 4.1 and 4.0 omit the physical Center. Only 4.0 omits the Subwoofer.
   std::fill_n(fc, target->nb_samples, 0.0f);
-  std::fill_n(lfe, target->nb_samples, 0.0f);
+  if (foldDownLfeToFront_)
+    std::fill_n(lfe, target->nb_samples, 0.0f);
 
   speakerFoldDownActive_ = true;
 }
@@ -326,11 +326,13 @@ bool SpdifEncoder::Init(const Params& p)
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
-  foldDownCenterLfeToFront_ = p.foldDownCenterLfeToFront &&
-      (p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
-       p.upmix == Upmix::TimeDomainNative51 || p.upmix == Upmix::DualStereo);
+  const bool speakerLayoutAwareMode =
+      p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
+      p.upmix == Upmix::TimeDomainNative51 || p.upmix == Upmix::DualStereo;
+  foldDownCenterToFront_ = p.foldDownCenterToFront && speakerLayoutAwareMode;
+  foldDownLfeToFront_ = foldDownCenterToFront_ && p.foldDownLfeToFront;
   speakerFoldDownActive_ = false;
-  speakerLayout4_0UpmixActive_ = false;
+  speakerLayoutUpmixActive_ = false;
   lfeFilterState_ = 0.0f;
   useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2);
   dynamicUpmix_ = (wantUpmix && inLayout_.nb_channels > 2);
@@ -453,9 +455,10 @@ void SpdifEncoder::Close()
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
-  foldDownCenterLfeToFront_ = false;
+  foldDownCenterToFront_ = false;
+  foldDownLfeToFront_ = false;
   speakerFoldDownActive_ = false;
-  speakerLayout4_0UpmixActive_ = false;
+  speakerLayoutUpmixActive_ = false;
   lfeFilterState_ = 0.0f;
   dynamicUpmix_ = false;
   alwaysUpmix_ = false;
@@ -661,7 +664,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   bool haveProcessedChunk = false;
   bool foldDownNativeChannels = false;
   speakerFoldDownActive_ = false;
-  speakerLayout4_0UpmixActive_ = false;
+  speakerLayoutUpmixActive_ = false;
 
   auto convertDirect = [&](SwrContext* converter) -> bool {
     if (!converter || av_frame_make_writable(chunkFrame_) < 0) return false;
@@ -701,16 +704,16 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     // routing is enabled. In 4.0 mode Always must inspect native C/LFE/Surround
     // activity so real 5.1 is preserved and only its missing-speaker channels fold down.
     bool detectedStereo = true;
-    if (!alwaysUpmix_ || foldDownCenterLfeToFront_)
+    if (!alwaysUpmix_ || foldDownCenterToFront_)
       detectedStereo = IsEffectivelyStereo(
           in, inputFrames, &hasDiscreteActivity,
-          foldDownCenterLfeToFront_ ? 0.0001 : 0.0005);
+          foldDownCenterToFront_ ? 0.0001 : 0.0005);
     const bool stereoSource = alwaysUpmix_ || detectedStereo;
 
     // In 4.0 mode, even Always Surround preserves a genuine multichannel source
     // instead of discarding its native Center/LFE and rear channels to rebuild from FL/FR.
     // It still forces the surround filter for stereo/front-only content.
-    const bool preserveNativeFor4_0 = foldDownCenterLfeToFront_ &&
+    const bool preserveNativeFor4_0 = foldDownCenterToFront_ &&
         alwaysUpmix_ && hasDiscreteActivity;
     if ((!alwaysUpmix_ && hasDiscreteActivity) || preserveNativeFor4_0)
     {
@@ -723,7 +726,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       }
       dynamicFilterBypassed_ = true;
       dynamicFilterActive_ = false;
-      if (foldDownCenterLfeToFront_)
+      if (foldDownCenterToFront_)
         foldDownNativeChannels = true;
     }
     else
@@ -774,7 +777,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     // This replaces the previous one-way latch / 3-second detector hold.
     // The native branch folds only C/LFE into FL/FR; SL/SR pass through untouched.
     const bool nativeAutoMode =
-        timeDomainNative51_ && foldDownCenterLfeToFront_ &&
+        timeDomainNative51_ && foldDownCenterToFront_ &&
         inLayout_.nb_channels > 2;
     bool stereoSource = (inLayout_.nb_channels <= 2);
     if (nativeAutoMode)
@@ -831,19 +834,21 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     if (stereoSource)
     {
       ApplyTimeDomainUpmix(chunkFrame_);
-      // The matrix-created Center/LFE are derived from FL/FR. In 4.0 mode,
-      // omit those duplicates; the original stereo and generated SL/SR remain.
-      if (foldDownCenterLfeToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
+      // Center is not a physical speaker in either 4.1 or 4.0, so suppress
+      // the synthetic matrix Center. Retain generated LFE in 4.1; suppress it
+      // only in 4.0, where there is no Subwoofer.
+      if (foldDownCenterToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
       {
         std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
-        std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[3]), inputFrames, 0.0f);
-        speakerLayout4_0UpmixActive_ = true;
+        if (foldDownLfeToFront_)
+          std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[3]), inputFrames, 0.0f);
+        speakerLayoutUpmixActive_ = true;
       }
     }
-    else if (foldDownCenterLfeToFront_)
+    else if (foldDownCenterToFront_)
     {
-      // Native 5.1: fold C/LFE into both fronts; native SL/SR remain bit-for-bit
-      // at their input samples through the downmix stage.
+      // Native 5.1: fold only the missing Center into both fronts in 4.1;
+      // 4.0 additionally folds LFE. Native LFE (4.1) and SL/SR remain intact.
       foldDownNativeChannels = true;
     }
     haveProcessedChunk = true;
@@ -899,10 +904,10 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       std::memcpy(sr, fr, bytes);
       std::memset(fc, 0, bytes);
       std::memset(lfe, 0, bytes);
-      if (foldDownCenterLfeToFront_)
-        speakerLayout4_0UpmixActive_ = true;
+      if (foldDownCenterToFront_)
+        speakerLayoutUpmixActive_ = true;
     }
-    else if (foldDownCenterLfeToFront_)
+    else if (foldDownCenterToFront_)
     {
       foldDownNativeChannels = true;
     }
@@ -912,7 +917,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   if (!haveProcessedChunk) return 0;
 
   if (foldDownNativeChannels)
-    ApplyCenterLfeFoldDown(chunkFrame_);
+    ApplySpeakerLayoutFoldDown(chunkFrame_);
 
   if (usedUpmixFilter && codecCtx_->ch_layout.nb_channels >= 6)
   {
@@ -952,14 +957,15 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   }
 
   // FFT-based Dynamic/Always Surround creates Center and LFE while constructing 5.1.
-  // A 4.0 speaker layout keeps the four real speakers but omits those synthetic channels
-  // (the original stereo remains intact in FL/FR; no duplicate center/bass is added).
-  if (usedUpmixFilter && foldDownCenterLfeToFront_ &&
+  // Centerless layouts omit synthetic Center. 4.1 retains generated LFE, while 4.0
+  // omits it as well (the original stereo remains intact in FL/FR).
+  if (usedUpmixFilter && foldDownCenterToFront_ &&
       codecCtx_->ch_layout.nb_channels >= 6)
   {
     std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
-    std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[3]), inputFrames, 0.0f);
-    speakerLayout4_0UpmixActive_ = true;
+    if (foldDownLfeToFront_)
+      std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[3]), inputFrames, 0.0f);
+    speakerLayoutUpmixActive_ = true;
   }
 
   ApplyChannelGainsAndComputeLevels(chunkFrame_);
