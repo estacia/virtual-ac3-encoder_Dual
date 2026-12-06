@@ -63,11 +63,11 @@ struct Config
   }
 
   // Stereo->5.1 handling includes "time_domain" and "time_domain_51" (content-aware stereo/native detection).
-  // speakerLayout4_0 enables 4.0 routing for Surround, Always, DualStereo and TimeDomainNative51.
-  // Default "surround": this tool targets a 5.1 optical path, so stereo sources use all speakers.
+  // Speaker layouts: 5.1 (all speakers), 4.1 (no Center; keep Sub/LFE), or 4.0 (no Center/Sub).
+  // Default is 4.0 to preserve the previous application default.
   // Physical output format: "ac3" (Dolby Digital), "dts" (DTS Core), or "pcm" (stereo PCM).
   std::string outputMode = "ac3";
   int64_t dtsBitRate = 1536000; // DTS Core: 1536000 (full-rate 1.5 Mbps) or 768000 (half-rate)
   std::string upmix = "surround";
-  bool speakerLayout4_0 = true; // no Center/Sub: redirect native C/LFE into Front L/R for selected modes
+  std::string speakerLayout = "4.0";
 };

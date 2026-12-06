@@ -46,8 +46,8 @@ public:
     TimeDomainWaiting = 6,
     TimeDomainMatrix = 7,
     TimeDomainNativeBypass = 8,
-    SpeakerLayout4_0FoldDown = 9,
-    SpeakerLayout4_0Upmix = 10,
+    SpeakerLayoutCenterFoldDown = 9,
+    SpeakerLayoutCenterlessUpmix = 10,
   };
 
   static constexpr int kSurroundFilterHopFrames = 2048;
@@ -67,7 +67,8 @@ public:
   // - Always: forces 5.1 surround upmixing unconditionally on all inputs
   // - AlwaysFront: forces 3.1 upmixing (Center + Sub/LFE) unconditionally on all inputs
   // - DualStereo: copies FL->SL and FR->SR for stereo content; native multichannel passes through.
-  // - In 4.0 layout, native Center and LFE each contribute 50% to both FL and FR.
+  // - 4.1 layout folds native Center 50% into both fronts while preserving native LFE.
+  // - 4.0 layout folds both native Center and LFE 50% into both fronts.
   //   TimeDomainNative51 matrix-upmixes stereo in a multichannel endpoint, switches to
   //   native SL/SR immediately when discrete audio appears, and returns to matrix after
   //   250 ms of continuous discrete-channel silence. Native SL/SR are never modified.
@@ -95,7 +96,8 @@ public:
     AVChannelLayout inLayout{};                     // caller-owned; copied in Init().
                                                     // Any layout; downmixed to 5.1 by swr.
     Upmix upmix = Upmix::Off;                       // stereo->5.1 upmix mode
-    bool foldDownCenterLfeToFront = false;          // 4.0 layout: add 50% of native C/LFE to each FL/FR
+    bool foldDownCenterToFront = false;             // Centerless layouts: add 50% of native Center to each FL/FR
+    bool foldDownLfeToFront = false;                 // 4.0 only: additionally add 50% of native LFE to each FL/FR
     int surroundWindowSize = 4096;                  // FFmpeg surround FFT window (1024 for Extreme)
   };
 
@@ -144,7 +146,7 @@ private:
   int  EncodeFrameToBurst(uint8_t* outBuf, int outSize);
   void ApplyChannelGainsAndComputeLevels(AVFrame* target);
   void ApplyTimeDomainUpmix(AVFrame* target);
-  void ApplyCenterLfeFoldDown(AVFrame* target);
+  void ApplySpeakerLayoutFoldDown(AVFrame* target);
 
   // Dynamic upmix helpers: detect stereo content in a multichannel stream and extract FL+FR.
   // applyNativeHold=false performs only the current-block activity measurement; the
@@ -179,9 +181,10 @@ private:
   int              timeDomainNativeQuietFrames_ = 0; // continuous quiet frames before returning to matrix
   bool             timeDomainMatrixDetected_ = false;
   bool             timeDomainMatrixApplied_ = false;
-  bool             foldDownCenterLfeToFront_ = false;
+  bool             foldDownCenterToFront_ = false;
+  bool             foldDownLfeToFront_ = false;
   bool             speakerFoldDownActive_ = false;
-  bool             speakerLayout4_0UpmixActive_ = false;
+  bool             speakerLayoutUpmixActive_ = false;
   float            lfeFilterState_ = 0.0f;
   AVFilterGraph*   graph_     = nullptr;
   AVFilterContext* fsrc_      = nullptr; // abuffer

@@ -37,7 +37,8 @@ public:
     uint32_t safeFrames = 1536;    // PCM ring cushion held beyond each 128-sample DSP block
     uint32_t renderPeriodFrames = 256; // ~5.33 ms at 48 kHz; endpoint may force fallback
     SpdifEncoder::Upmix upmix = SpdifEncoder::Upmix::Off;
-    bool     foldDownCenterLfeToFront = false; // 4.0 speaker layout for modes that preserve native 5.1
+    bool     foldDownCenterToFront = false; // 4.1/4.0: no Center speaker; redirect native Center to FL/FR
+    bool     foldDownLfeToFront = false;    // 4.0 only: no Subwoofer; redirect native LFE to FL/FR
     int      surroundWindowSize = 4096; // 1024 (512-sample hop) for low-latency Extreme mode
     bool     upmixSurround = false; // legacy compatibility flag (mapped to upmix if true)
   };
