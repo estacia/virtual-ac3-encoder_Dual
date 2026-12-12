@@ -1,4 +1,4 @@
-// ControlCenter.cpp — Modern Dark UI with Dear ImGui (DirectX 11) for Virtual AC3/DTS Encoder.
+// ControlCenter.cpp — Light, low-overhead Dear ImGui (DirectX 11) control center.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -647,61 +647,103 @@ void CleanupDeviceD3D() {
     if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
 }
 
-// Dark Audio Style for Dear ImGui
+// Light Neumorphic UI system and custom vector icon set.
+// Icons are drawn by ImDrawList: no external fonts, downloaded assets, or per-frame textures.
+enum class ControlIcon { Brand, Pulse, Devices, Surround, Speakers, Tuning };
+
+void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, ImU32 color) {
+    const float s = size / 24.0f, t = std::max(1.5f, 2.0f * s);
+    auto line = [&](float x1,float y1,float x2,float y2,float w=0.0f) {
+        draw->AddLine(ImVec2(c.x+x1*s,c.y+y1*s),ImVec2(c.x+x2*s,c.y+y2*s),color,w>0?w:t);
+    };
+    auto dot = [&](float x,float y,float r=2.0f) {
+        draw->AddCircleFilled(ImVec2(c.x+x*s,c.y+y*s),r*s,color,12);
+    };
+    switch(icon) {
+    case ControlIcon::Brand: {
+        const float h[5]={7,13,19,13,7};
+        for(int i=0;i<5;++i){float x=c.x+(-8.0f+i*4.0f)*s,hh=h[i]*s;
+            draw->AddLine(ImVec2(x,c.y-hh*.5f),ImVec2(x,c.y+hh*.5f),color,t+.7f*s);}
+        break;
+    }
+    case ControlIcon::Pulse:
+        line(-10,1,-6,1);line(-6,1,-3,-6);line(-3,-6,1,8);line(1,8,5,-3);line(5,-3,8,1);line(8,1,11,1);break;
+    case ControlIcon::Devices:
+        draw->AddRect(ImVec2(c.x-9*s,c.y-8*s),ImVec2(c.x-1*s,c.y+8*s),color,1.8f,0,t);
+        draw->AddRect(ImVec2(c.x+3*s,c.y-8*s),ImVec2(c.x+11*s,c.y+8*s),color,1.8f,0,t);
+        dot(-5,4,1.5f);dot(7,4,1.5f);line(-7,-4,-3,-4,t*.8f);line(5,-4,9,-4,t*.8f);break;
+    case ControlIcon::Surround:
+        line(0,0,-8,-7);line(0,0,8,-7);line(0,0,-8,7);line(0,0,8,7);
+        dot(0,0,3);dot(-8,-7);dot(8,-7);dot(-8,7);dot(8,7);break;
+    case ControlIcon::Speakers:
+        draw->AddRect(ImVec2(c.x-8*s,c.y-10*s),ImVec2(c.x+4*s,c.y+10*s),color,2,0,t);
+        draw->AddCircle(ImVec2(c.x-2*s,c.y-3*s),2*s,color,16,t);
+        draw->AddCircle(ImVec2(c.x-2*s,c.y+5*s),3*s,color,16,t);
+        line(7,-5,10,-2);line(10,-2,10,2);line(10,2,7,5);break;
+    case ControlIcon::Tuning:
+        line(-10,-7,10,-7);line(-10,0,10,0);line(-10,7,10,7);
+        draw->AddCircleFilled(ImVec2(c.x-3*s,c.y-7*s),2.7f*s,color,16);
+        draw->AddCircleFilled(ImVec2(c.x+5*s,c.y),2.7f*s,color,16);
+        draw->AddCircleFilled(ImVec2(c.x-1*s,c.y+7*s),2.7f*s,color,16);break;
+    }
+}
+void DrawIconTile(ImDrawList* draw, ControlIcon icon, ImVec2 p, float tile=34.0f) {
+    draw->AddRectFilled(p,ImVec2(p.x+tile,p.y+tile),IM_COL32(235,241,255,255),10);
+    DrawControlIcon(draw,icon,ImVec2(p.x+tile*.5f,p.y+tile*.5f),tile*.57f,IM_COL32(57,94,235,255));
+}
+void DrawSoftCardShadow(float height,float rounding=16.0f) {
+    ImVec2 p=ImGui::GetCursorScreenPos();float w=ImGui::GetContentRegionAvail().x;
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x+1,p.y+5),ImVec2(p.x+w-1,p.y+height+5),
+                                               IM_COL32(72,88,125,18),rounding);
+}
+void DrawStatusPill(const char* label,ImVec4 tint) {
+    ImVec2 text=ImGui::CalcTextSize(label),p=ImGui::GetCursorScreenPos();
+    float h=ImGui::GetTextLineHeight()+10,w=text.x+28;
+    ImDrawList* d=ImGui::GetWindowDrawList();ImU32 fg=ImGui::ColorConvertFloat4ToU32(tint);
+    ImVec4 bg(tint.x,tint.y,tint.z,.12f);
+    d->AddRectFilled(p,ImVec2(p.x+w,p.y+h),ImGui::ColorConvertFloat4ToU32(bg),h*.5f);
+    d->AddCircleFilled(ImVec2(p.x+11,p.y+h*.5f),3.2f,fg,12);
+    d->AddText(ImVec2(p.x+20,p.y+5),fg,label);ImGui::Dummy(ImVec2(w,h));
+}
+bool DrawSectionCollapsingHeader(ControlIcon icon,const char* label,ImGuiTreeNodeFlags flags=0) {
+    ImVec2 p=ImGui::GetCursorScreenPos();
+    DrawIconTile(ImGui::GetWindowDrawList(),icon,p,32);
+    ImGui::SetCursorScreenPos(ImVec2(p.x+42,p.y+1));
+    bool open=ImGui::CollapsingHeader(label,flags);
+    ImVec2 after=ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(p.x,after.y+7));
+    return open;
+}
+
+// Cool-white canvas, white surfaces, and restrained blue-indigo controls.
 void SetupModernAudioStyle() {
-    ImGuiStyle& style = ImGui::GetStyle();
-    ImVec4* colors = style.Colors;
-
-    style.WindowRounding    = 8.0f;
-    style.FrameRounding     = 5.0f;
-    style.PopupRounding     = 6.0f;
-    style.GrabRounding      = 4.0f;
-    style.ScrollbarRounding = 6.0f;
-    style.TabRounding       = 5.0f;
-    style.WindowBorderSize  = 1.0f;
-    style.FrameBorderSize   = 1.0f;
-    style.ChildRounding     = 9.0f;
-    style.ChildBorderSize   = 1.0f;
-    style.ItemSpacing       = ImVec2(10.0f, 8.0f);
-    style.ItemInnerSpacing  = ImVec2(8.0f, 6.0f);
-    style.WindowPadding     = ImVec2(16.0f, 16.0f);
-
-    // Deep slate and dark cyber-audio palette
-    colors[ImGuiCol_Text]                  = ImVec4(0.92f, 0.94f, 0.96f, 1.00f);
-    colors[ImGuiCol_TextDisabled]          = ImVec4(0.50f, 0.55f, 0.60f, 1.00f);
-    colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.10f, 0.12f, 1.00f); // #17191F
-    colors[ImGuiCol_ChildBg]               = ImVec4(0.12f, 0.13f, 0.16f, 1.00f);
-    colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 0.98f);
-    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.24f, 0.28f, 0.70f);
-    colors[ImGuiCol_BorderShadow]          = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-    colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.24f, 0.30f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.24f, 0.29f, 0.36f, 1.00f);
-    colors[ImGuiCol_TitleBg]               = ImVec4(0.09f, 0.10f, 0.12f, 1.00f);
-    colors[ImGuiCol_TitleBgActive]         = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
-    colors[ImGuiCol_TitleBgCollapsed]      = ImVec4(0.09f, 0.10f, 0.12f, 0.75f);
-    colors[ImGuiCol_MenuBarBg]             = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
-    colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.09f, 0.10f, 0.12f, 0.50f);
-    colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.24f, 0.28f, 0.34f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.30f, 0.36f, 0.44f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabActive]   = ImVec4(0.38f, 0.46f, 0.56f, 1.00f);
-    colors[ImGuiCol_CheckMark]             = ImVec4(0.15f, 0.85f, 0.65f, 1.00f); // Bright Mint
-    colors[ImGuiCol_SliderGrab]            = ImVec4(0.13f, 0.75f, 0.85f, 1.00f); // Vibrant Cyan
-    colors[ImGuiCol_SliderGrabActive]      = ImVec4(0.25f, 0.85f, 0.95f, 1.00f);
-    colors[ImGuiCol_Button]                = ImVec4(0.17f, 0.20f, 0.26f, 1.00f);
-    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.23f, 0.28f, 0.36f, 1.00f);
-    colors[ImGuiCol_ButtonActive]          = ImVec4(0.28f, 0.35f, 0.45f, 1.00f);
-    colors[ImGuiCol_Header]                = ImVec4(0.18f, 0.23f, 0.30f, 1.00f);
-    colors[ImGuiCol_HeaderHovered]         = ImVec4(0.24f, 0.30f, 0.40f, 1.00f);
-    colors[ImGuiCol_HeaderActive]          = ImVec4(0.30f, 0.38f, 0.50f, 1.00f);
-    colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.24f, 0.28f, 0.70f);
-    colors[ImGuiCol_SeparatorHovered]      = ImVec4(0.30f, 0.36f, 0.44f, 1.00f);
-    colors[ImGuiCol_SeparatorActive]       = ImVec4(0.13f, 0.75f, 0.85f, 1.00f);
-    colors[ImGuiCol_Tab]                   = ImVec4(0.14f, 0.17f, 0.22f, 1.00f);
-    colors[ImGuiCol_TabHovered]            = ImVec4(0.22f, 0.28f, 0.36f, 1.00f);
-    colors[ImGuiCol_TabActive]             = ImVec4(0.18f, 0.23f, 0.30f, 1.00f);
-    colors[ImGuiCol_PlotLines]             = ImVec4(0.13f, 0.75f, 0.85f, 1.00f);
-    colors[ImGuiCol_PlotHistogram]         = ImVec4(0.15f, 0.85f, 0.65f, 1.00f);
+    ImGuiStyle& s=ImGui::GetStyle();ImVec4* c=s.Colors;
+    s.WindowRounding=0;s.FrameRounding=9;s.PopupRounding=10;s.GrabRounding=7;
+    s.ScrollbarRounding=8;s.TabRounding=8;s.WindowBorderSize=0;s.FrameBorderSize=0;
+    s.ChildRounding=16;s.ChildBorderSize=1;s.ItemSpacing=ImVec2(12,10);
+    s.ItemInnerSpacing=ImVec2(8,7);s.WindowPadding=ImVec2(20,18);
+    s.FramePadding=ImVec2(12,8);s.IndentSpacing=18;s.ScrollbarSize=12;s.GrabMinSize=12;
+    c[ImGuiCol_Text]=ImVec4(.13f,.16f,.23f,1);c[ImGuiCol_TextDisabled]=ImVec4(.48f,.53f,.62f,1);
+    c[ImGuiCol_WindowBg]=ImVec4(.945f,.957f,.978f,1);c[ImGuiCol_ChildBg]=ImVec4(1,1,1,1);
+    c[ImGuiCol_PopupBg]=ImVec4(1,1,1,.99f);c[ImGuiCol_Border]=ImVec4(.86f,.89f,.94f,1);
+    c[ImGuiCol_BorderShadow]=ImVec4(.84f,.88f,.94f,.16f);
+    c[ImGuiCol_FrameBg]=ImVec4(.94f,.96f,.985f,1);c[ImGuiCol_FrameBgHovered]=ImVec4(.90f,.93f,.99f,1);
+    c[ImGuiCol_FrameBgActive]=ImVec4(.87f,.91f,.99f,1);
+    c[ImGuiCol_TitleBg]=ImVec4(.945f,.957f,.978f,1);c[ImGuiCol_TitleBgActive]=ImVec4(.945f,.957f,.978f,1);
+    c[ImGuiCol_TitleBgCollapsed]=ImVec4(.945f,.957f,.978f,.9f);c[ImGuiCol_MenuBarBg]=ImVec4(1,1,1,1);
+    c[ImGuiCol_ScrollbarBg]=ImVec4(.93f,.95f,.98f,.7f);c[ImGuiCol_ScrollbarGrab]=ImVec4(.77f,.81f,.89f,1);
+    c[ImGuiCol_ScrollbarGrabHovered]=ImVec4(.65f,.71f,.83f,1);c[ImGuiCol_ScrollbarGrabActive]=ImVec4(.52f,.60f,.76f,1);
+    c[ImGuiCol_CheckMark]=ImVec4(.24f,.39f,.95f,1);c[ImGuiCol_SliderGrab]=ImVec4(.25f,.42f,.96f,1);
+    c[ImGuiCol_SliderGrabActive]=ImVec4(.18f,.34f,.90f,1);
+    c[ImGuiCol_Button]=ImVec4(.22f,.37f,.94f,1);c[ImGuiCol_ButtonHovered]=ImVec4(.29f,.44f,.98f,1);
+    c[ImGuiCol_ButtonActive]=ImVec4(.16f,.31f,.88f,1);
+    c[ImGuiCol_Header]=ImVec4(.91f,.94f,.99f,1);c[ImGuiCol_HeaderHovered]=ImVec4(.87f,.91f,.99f,1);
+    c[ImGuiCol_HeaderActive]=ImVec4(.83f,.89f,.99f,1);
+    c[ImGuiCol_Separator]=ImVec4(.86f,.89f,.94f,1);c[ImGuiCol_SeparatorHovered]=ImVec4(.60f,.68f,.84f,1);
+    c[ImGuiCol_SeparatorActive]=ImVec4(.25f,.42f,.96f,1);
+    c[ImGuiCol_Tab]=ImVec4(.92f,.95f,.99f,1);c[ImGuiCol_TabHovered]=ImVec4(.87f,.91f,.99f,1);
+    c[ImGuiCol_TabActive]=ImVec4(1,1,1,1);c[ImGuiCol_PlotLines]=ImVec4(.25f,.42f,.96f,1);
+    c[ImGuiCol_PlotHistogram]=ImVec4(.35f,.39f,.91f,1);
 }
 
 void SetupKoreanFont(ImGuiIO& io) {
@@ -716,11 +758,11 @@ void SetupKoreanFont(ImGuiIO& io) {
             if (GetFileAttributesW(fontPath.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
 
             ImFontConfig config{};
-            config.OversampleH = 2;
+            config.OversampleH = 1;
             config.OversampleV = 1;
-            config.PixelSnapH = false;
+            config.PixelSnapH = true;
             if (ImFont* koreanFont = io.Fonts->AddFontFromFileTTF(
-                    ToAnsi(fontPath).c_str(), 16.0f, &config, io.Fonts->GetGlyphRangesKorean())) {
+                    ToAnsi(fontPath).c_str(), 15.0f, &config, io.Fonts->GetGlyphRangesKorean())) {
                 io.FontDefault = koreanFont;
                 return;
             }
@@ -732,126 +774,63 @@ void SetupKoreanFont(ImGuiIO& io) {
 }
 
 // 6-channel VU meters renderer (100% static mathematical layout, zero jitter)
+// Sample telemetry and logarithmic ballistics at 30 Hz; retain vsynced display presentation.
 void DrawSpeakerVUMeters(bool isRunning) {
-    ImGui::TextColored(ImVec4(0.7f, 0.75f, 0.8f, 1.0f), "실시간 5.1 채널 레벨");
-
-    const float colWidth = 56.0f;
-    const float colSpacing = 10.0f;
-    const float barWidth = 24.0f;
-    const float meterHeight = 130.0f;
-    const float totalWidth = 6.0f * colWidth + 5.0f * colSpacing;
-
-    // Read shared memory levels
-    std::array<float, 6> rawPeaks{{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
-    if (isRunning && g_meterMem.IsOpen()) {
-        const MeterSharedState* state = g_meterMem.Get();
-        if (state && state->active) {
-            for (size_t i = 0; i < 6; ++i)
-                rawPeaks[i] = state->peakLevels[i];
+    ImGui::TextColored(ImVec4(.25f,.31f,.43f,1),"실시간 채널 레벨");
+    constexpr float colWidth=62,colSpacing=8,barWidth=26,meterHeight=116;
+    constexpr float totalWidth=6*colWidth+5*colSpacing;
+    static std::array<float,6> raw{};
+    static std::array<float,6> levelDb{{-60,-60,-60,-60,-60,-60}};
+    static std::array<float,6> holdDb{{-60,-60,-60,-60,-60,-60}};
+    static auto last=std::chrono::steady_clock::now();static bool first=true;
+    const auto now=std::chrono::steady_clock::now();
+    if(first||now-last>=std::chrono::milliseconds(33)) {
+        const float dt=first?1.0f/30.0f:std::clamp(std::chrono::duration<float>(now-last).count(),.001f,.100f);
+        first=false;last=now;raw.fill(0);
+        if(isRunning&&g_meterMem.IsOpen()) {
+            const MeterSharedState* state=g_meterMem.Get();
+            if(state&&state->active)for(size_t i=0;i<6;++i)raw[i]=state->peakLevels[i];
+        }
+        const float attack=1.0f-std::exp(-dt/.015f),decay=std::exp(-dt*4.5f);
+        for(size_t i=0;i<6;++i) {
+            const float target=std::clamp(raw[i],0.0f,1.0f);
+            if(target>=g_smoothedPeaks[i])g_smoothedPeaks[i]+=(target-g_smoothedPeaks[i])*attack;
+            else g_smoothedPeaks[i]*=decay;
+            if(target>=g_peakHold[i]){g_peakHold[i]=target;g_peakHoldFrames[i]=23;}
+            else if(g_peakHoldFrames[i]>0)--g_peakHoldFrames[i];
+            else g_peakHold[i]*=std::exp(-dt*2.5f);
+            levelDb[i]=g_smoothedPeaks[i]>.0001f?std::clamp(20.0f*std::log10(g_smoothedPeaks[i]),-60.0f,0.0f):-60.0f;
+            holdDb[i]=g_peakHold[i]>.0001f?std::clamp(20.0f*std::log10(g_peakHold[i]),-60.0f,0.0f):-60.0f;
         }
     }
-
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    ImVec2 startPos = ImGui::GetCursorScreenPos();
-    startPos.x += std::max(0.0f, (ImGui::GetContentRegionAvail().x - totalWidth) * 0.5f);
-    const float headerH = ImGui::GetTextLineHeight();
-    const float meterTopY = startPos.y + headerH + 6.0f;
-    const float meterBottomY = meterTopY + meterHeight;
-    const float textY = meterBottomY + 6.0f;
-
-    for (size_t i = 0; i < 6; ++i) {
-        // Static horizontal position for channel i (never moves or fluctuates)
-        const float colStartX = startPos.x + static_cast<float>(i) * (colWidth + colSpacing);
-
-        // Studio ballistics: fast attack (~15 ms) and time-based exponential release (~20 dB/s)
-        const float dt = ImGui::GetIO().DeltaTime;
-        const float attackRate = std::clamp(dt * 60.0f, 0.15f, 1.0f);
-        const float decayFactor = std::exp(-dt * 4.5f);
-
-        const float targetPeak = rawPeaks[i];
-        if (targetPeak >= g_smoothedPeaks[i]) {
-            g_smoothedPeaks[i] += (targetPeak - g_smoothedPeaks[i]) * attackRate;
-        } else {
-            g_smoothedPeaks[i] *= decayFactor;
-            if (g_smoothedPeaks[i] < 0.0001f) g_smoothedPeaks[i] = 0.0f;
+    ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 p=ImGui::GetCursorScreenPos();
+    p.x+=std::max(0.0f,(ImGui::GetContentRegionAvail().x-totalWidth)*.5f);
+    const float textH=ImGui::GetTextLineHeight(),top=p.y+textH+9,bottom=top+meterHeight,textY=bottom+7;
+    for(size_t i=0;i<6;++i) {
+        const float x=p.x+static_cast<float>(i)*(colWidth+colSpacing);
+        const float norm=std::clamp((levelDb[i]+60.0f)/60.0f,0.0f,1.0f);
+        const float bx=x+(colWidth-barWidth)*.5f;
+        const ImVec2 lo(bx,top),hi(bx+barWidth,bottom);
+        const char* name=kChannelNames[i];ImVec2 nameSize=ImGui::CalcTextSize(name);
+        d->AddText(ImVec2(x+(colWidth-nameSize.x)*.5f,p.y),IM_COL32(83,98,126,255),name);
+        d->AddRectFilled(lo,hi,IM_COL32(235,240,248,255),6);
+        d->AddRect(lo,hi,IM_COL32(219,226,238,255),6);
+        if(norm>.01f) {
+            float h=norm*(meterHeight-3);ImVec2 f0(bx+2,hi.y-h),f1(hi.x-2,hi.y-2);
+            ImU32 c0=IM_COL32(54,111,246,255),c1=IM_COL32(91,77,226,255);
+            if(levelDb[i]>-3){c0=IM_COL32(231,78,91,255);c1=IM_COL32(208,65,93,255);}
+            else if(levelDb[i]>-12){c0=IM_COL32(239,165,63,255);c1=IM_COL32(225,133,58,255);}
+            d->AddRectFilledMultiColor(f0,f1,c0,c0,c1,c1);
         }
-
-        // Peak-hold indicator
-        if (targetPeak >= g_peakHold[i]) {
-            g_peakHold[i] = targetPeak;
-            g_peakHoldFrames[i] = 45; // Hold for ~0.75s
-        } else if (g_peakHoldFrames[i] > 0) {
-            g_peakHoldFrames[i]--;
-        } else {
-            g_peakHold[i] *= std::exp(-dt * 2.5f);
-            if (g_peakHold[i] < 0.0001f) g_peakHold[i] = 0.0f;
-        }
-
-        const float linearVal = g_smoothedPeaks[i];
-        float db = (linearVal > 0.0001f) ? (20.0f * std::log10(linearVal)) : -60.0f;
-        db = std::clamp(db, -60.0f, 0.0f);
-        const float norm = (db + 60.0f) / 60.0f; // 0.0 to 1.0
-
-        // 1. Channel Header (Centered statically in colWidth)
-        const char* name = kChannelNames[i];
-        const ImVec2 nameSize = ImGui::CalcTextSize(name);
-        const float nameX = colStartX + (colWidth - nameSize.x) * 0.5f;
-        drawList->AddText(ImVec2(nameX, startPos.y), IM_COL32(33, 191, 217, 255), name);
-
-        // 2. Meter Bar Background (Centered statically in colWidth)
-        const float barX = colStartX + (colWidth - barWidth) * 0.5f;
-        const ImVec2 bgMin = ImVec2(barX, meterTopY);
-        const ImVec2 bgMax = ImVec2(barX + barWidth, meterBottomY);
-
-        drawList->AddRectFilled(bgMin, bgMax, IM_COL32(20, 24, 30, 255), 4.0f);
-        drawList->AddRect(bgMin, bgMax, IM_COL32(40, 48, 58, 255), 4.0f);
-
-        // 3. Fill active level
-        if (norm > 0.01f) {
-            const float filledHeight = norm * meterHeight;
-            const ImVec2 fillMin = ImVec2(barX + 2, bgMax.y - filledHeight);
-            const ImVec2 fillMax = ImVec2(bgMax.x - 2, bgMax.y - 2);
-
-            ImU32 colTop = IM_COL32(32, 226, 128, 255);    // Green
-            ImU32 colBottom = IM_COL32(20, 180, 100, 255);
-            if (db > -3.0f) {
-                colTop = IM_COL32(235, 60, 60, 255);       // Red clip
-            } else if (db > -12.0f) {
-                colTop = IM_COL32(245, 170, 35, 255);      // Yellow warm
-            }
-
-            drawList->AddRectFilledMultiColor(fillMin, fillMax, colTop, colTop, colBottom, colBottom);
-        }
-
-        // 4. Peak-hold line
-        const float holdDb = (g_peakHold[i] > 0.0001f) ? (20.0f * std::log10(g_peakHold[i])) : -60.0f;
-        const float holdNorm = std::clamp((holdDb + 60.0f) / 60.0f, 0.0f, 1.0f);
-        if (holdNorm > 0.02f) {
-            const float holdY = bgMax.y - (holdNorm * meterHeight);
-            drawList->AddLine(ImVec2(barX + 1, holdY), ImVec2(bgMax.x - 1, holdY),
-                              IM_COL32(255, 255, 255, 220), 1.5f);
-        }
-
-        // 5. dB text label (Centered statically in colWidth)
-        char dbText[16];
-        ImU32 textColor = IM_COL32(235, 240, 245, 255);
-        if (g_channelMute[i]) {
-            strcpy_s(dbText, "음소거");
-            textColor = IM_COL32(220, 80, 80, 255);
-        } else if (db <= -59.5f) {
-            strcpy_s(dbText, "무음");
-            textColor = IM_COL32(130, 140, 150, 255);
-        } else {
-            snprintf(dbText, sizeof(dbText), "%.1f", db);
-        }
-        const ImVec2 textSize = ImGui::CalcTextSize(dbText);
-        const float textX = colStartX + (colWidth - textSize.x) * 0.5f;
-        drawList->AddText(ImVec2(textX, textY), textColor, dbText);
+        const float hold=std::clamp((holdDb[i]+60.0f)/60.0f,0.0f,1.0f);
+        if(hold>.02f){float y=hi.y-hold*meterHeight;d->AddLine(ImVec2(bx+1,y),ImVec2(hi.x-1,y),IM_COL32(48,67,128,220),1.5f);}
+        char label[16];ImU32 tc=IM_COL32(59,71,94,255);
+        if(g_channelMute[i]){strcpy_s(label,"음소거");tc=IM_COL32(207,75,88,255);}
+        else if(levelDb[i]<=-59.5f){strcpy_s(label,"무음");tc=IM_COL32(139,150,169,255);}
+        else snprintf(label,sizeof(label),"%.1f dB",levelDb[i]);
+        ImVec2 ls=ImGui::CalcTextSize(label);d->AddText(ImVec2(x+(colWidth-ls.x)*.5f,textY),tc,label);
     }
-
-    // Advance cursor past the entire static meter block
-    const float totalHeight = (textY + headerH + 6.0f) - startPos.y;
-    ImGui::Dummy(ImVec2(totalWidth, totalHeight));
+    ImGui::Dummy(ImVec2(totalWidth,(textY+textH+7)-p.y));
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -907,8 +886,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-        info->ptMinTrackSize.x = 760;
-        info->ptMinTrackSize.y = 650;
+        info->ptMinTrackSize.x = 820;
+        info->ptMinTrackSize.y = 700;
         return 0;
     }
 
@@ -963,8 +942,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
     };
     RegisterClassExW(&wc);
 
-    const int winWidth = 780;
-    const int winHeight = 860;
+    const int winWidth = 940;
+    const int winHeight = 940;
     const int screenW = GetSystemMetrics(SM_CXSCREEN);
     const int screenH = GetSystemMetrics(SM_CYSCREEN);
     const int posX = std::max(0, (screenW - winWidth) / 2);
@@ -985,11 +964,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 #endif
 
     if (g_hWnd) {
-        BOOL useDarkMode = TRUE;
+        BOOL useDarkMode = FALSE;
         if (FAILED(DwmSetWindowAttribute(g_hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDarkMode, sizeof(useDarkMode)))) {
             DwmSetWindowAttribute(g_hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, &useDarkMode, sizeof(useDarkMode));
         }
-        COLORREF captionColor = RGB(0x17, 0x19, 0x1F); // Matches #17191F dark UI background
+        COLORREF captionColor = RGB(0xF1, 0xF4, 0xFA); // Matches light UI canvas
         DwmSetWindowAttribute(g_hWnd, DWMWA_CAPTION_COLOR, &captionColor, sizeof(captionColor));
     }
 
@@ -1085,18 +1064,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Begin("MainControlPanel", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
         // --- Dashboard header ---
+        DrawSoftCardShadow(72.0f);
         ImGui::BeginChild("HeaderCard", ImVec2(0, 72), true);
-        ImGui::TextColored(ImVec4(0.13f, 0.75f, 0.85f, 1.0f), "돌비 컨트롤 센터");
-        ImGui::SameLine();
+        const ImVec2 headerPos = ImGui::GetCursorScreenPos();
+        DrawIconTile(ImGui::GetWindowDrawList(), ControlIcon::Brand, ImVec2(headerPos.x, headerPos.y + 2.0f), 38.0f);
         const ImVec4 statusColor = isRunning
-            ? ImVec4(0.15f, 0.85f, 0.65f, 1.0f)
-            : (g_engineEnabled ? ImVec4(0.95f, 0.68f, 0.25f, 1.0f) : ImVec4(0.55f, 0.60f, 0.66f, 1.0f));
+            ? ImVec4(0.16f, 0.66f, 0.43f, 1.0f)
+            : (g_engineEnabled ? ImVec4(0.83f, 0.55f, 0.13f, 1.0f) : ImVec4(0.48f, 0.53f, 0.62f, 1.0f));
         const char* statusText = isRunning ? "인코딩 중" : (g_engineEnabled ? "엔진 연결 대기" : "출력 중지");
-        ImGui::TextColored(statusColor, "%s", statusText);
-        ImGui::TextDisabled("버전 %s  ·  실시간 디지털 오디오  ·  DTS 5.1  ·  돌비 디지털 5.1  ·  PCM 2.0", VAC3_VERSION);
+        ImGui::SetCursorScreenPos(ImVec2(headerPos.x + 50.0f, headerPos.y + 4.0f));
+        ImGui::TextColored(ImVec4(0.13f, 0.16f, 0.23f, 1.0f), "돌비 컨트롤 센터");
+        ImGui::SameLine(0.0f, 12.0f);
+        DrawStatusPill(statusText, statusColor);
+        ImGui::SetCursorScreenPos(ImVec2(headerPos.x + 50.0f, headerPos.y + 34.0f));
+        ImGui::TextDisabled("버전 %s  ·  DTS 5.1  ·  Dolby Digital AC-3  ·  PCM 2.0", VAC3_VERSION);
         ImGui::EndChild();
 
         ImGui::Spacing();
@@ -1128,6 +1113,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Spacing();
 
         // --- Live channel meters ---
+        DrawSoftCardShadow(222.0f);
         ImGui::BeginChild("MeterCard", ImVec2(0, 222), true);
         DrawSpeakerVUMeters(isRunning);
         ImGui::EndChild();
@@ -1135,7 +1121,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Spacing();
 
         // --- Live diagnostics ---
-        if (ImGui::CollapsingHeader("실시간 진단 정보")) {
+        if (DrawSectionCollapsingHeader(ControlIcon::Pulse, "실시간 진단 정보")) {
             const MeterSharedState* state = g_meterMem.IsOpen() ? g_meterMem.Get() : nullptr;
             if (state && state->version >= 4) {
                 const unsigned long long dropped = ReadMeterCounter(&state->captureDroppedFrames);
@@ -1221,7 +1207,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Spacing();
 
         // --- Audio devices and output format ---
-        if (ImGui::CollapsingHeader("오디오 장치 및 출력 형식", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출력 형식", ImGuiTreeNodeFlags_DefaultOpen)) {
             // Loopback Capture Toggle
             if (ImGui::Checkbox("재생 장치에서 캡처 (렌더 전용 가상 5.1 장치에 필요)", &g_loopback)) {
                 const auto& newDevs = g_loopback ? g_renderDevices : g_captureDevices;
@@ -1337,7 +1323,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Spacing();
 
         // --- Surround processing and latency ---
-        if (ImGui::CollapsingHeader("서라운드 및 지연 시간", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (DrawSectionCollapsingHeader(ControlIcon::Surround, "서라운드 및 지연 시간", ImGuiTreeNodeFlags_DefaultOpen)) {
             const char* latencies[] = {
                 "최저 지연 (AC-3 / DTS: 128 / 512 샘플)",
                 "빠르게 (384 / 640 샘플)",
@@ -1409,7 +1395,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Spacing();
 
         // --- Speaker level controls ---
-        if (ImGui::CollapsingHeader("스피커별 음량 조절", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (DrawSectionCollapsingHeader(ControlIcon::Speakers, "스피커별 음량 조절", ImGuiTreeNodeFlags_DefaultOpen)) {
             bool gainsChanged = false;
 
             for (size_t i = 0; i < 6; ++i) {
@@ -1466,7 +1452,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 
         // Rendering
         ImGui::Render();
-        const float clear_color[4] = { 0.09f, 0.10f, 0.12f, 1.00f };
+        const float clear_color[4] = { 0.945f, 0.957f, 0.978f, 1.00f };
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
