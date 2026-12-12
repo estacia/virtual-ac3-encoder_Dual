@@ -1,6 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
 project(virtual_ac3_encoder LANGUAGES CXX)
 
+# Generate one consistent high-DPI waveform icon for both executables and the installer.
+if(WIN32)
+  find_program(VAC3_POWERSHELL NAMES pwsh powershell REQUIRED)
+  execute_process(
+    COMMAND "${VAC3_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/generate-app-icon.ps1"
+    RESULT_VARIABLE VAC3_ICON_RESULT
+    OUTPUT_QUIET
+  )
+  if(NOT VAC3_ICON_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to generate the Virtual AC-3 Encoder application icon.")
+  endif()
+endif()
+
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -94,7 +109,7 @@ if(MSVC)
 endif()
 # Version string (override from CI: -DVAC3_VERSION=0.1.0). Use a generated header so the
 # quoting survives the VS generator (embedded-quote compile defs don't).
-set(VAC3_VERSION "1.0.16" CACHE STRING "Engine version string")
+set(VAC3_VERSION "1.0.17" CACHE STRING "Engine version string")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.h.in"
                "${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h" @ONLY)
 target_include_directories(engine PRIVATE

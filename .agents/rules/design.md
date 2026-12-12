@@ -1,51 +1,41 @@
 ---
 trigger: model_decision
-description: Dear ImGui + DirectX 11 light Neumorphic control-center palette, vector icons, VU meters, and low-overhead rendering rules.
+description: Responsive light neumorphic dashboard, per-monitor DPI scaling, 60 Hz VU telemetry, shared waveform app icon and low-overhead rendering.
 ---
 
-# Design System Rules — Light Neumorphic Audio UI
+# Design System — 4K Light Dashboard
 
-`ControlCenter.cpp` implements a native Windows desktop interface using Dear ImGui, DirectX 11, and Win32. The visual language is a cool-white canvas, elevated white cards, restrained blue-indigo accents, and custom vector icons drawn by ImGui.
+The Control Center uses a responsive light dashboard with persistent navigation and dedicated Home, Monitoring, Settings, and About pages.
 
-## 1. Light Palette
+## Visual language
 
-| Role | Value | Usage |
-|---|---|---|
-| Window canvas | `#F1F4FA` | Root window and DX11 clear color |
-| Card surface | `#FFFFFF` | Header and meter cards |
-| Frame surface | `#F0F3F9` | Combo boxes, sliders, inputs |
-| Border | `#DBE2EE` | Subtle card and control edges |
-| Text primary | `#21293B` | Main labels |
-| Text muted | `#7A879E` | Hints and secondary labels |
-| Accent blue | `#3E64F3` | Buttons, sliders, section icons |
-| Accent indigo | `#5B4DE2` | Meter gradient and secondary accent |
-| Success | `#29A870` | Active engine state |
-| Warning | `#D48C21` | Waiting / recovery state |
-| Error | `#CF4B59` | Clip, mute, and error state |
+- Cool-white canvas `#F1F4FA`, elevated white cards, restrained blue/indigo gradients, dark slate text, subtle borders and rounded surfaces.
+- The application, title bar, taskbar/tray and installer use one waveform icon, generated at build time from vector drawing and emitted as a multi-size Windows ICO resource.
+- Use the in-app Dear ImGui vector icon set. Avoid external runtime icon fonts, downloaded assets, or per-frame textures.
 
-## 2. Iconography and Layout
+## 4K and mixed-DPI support
 
-- Use the custom `ControlIcon` vector set (brand waveform, pulse, devices, surround routing, speakers, and tuning). Draw icons with `ImDrawList` primitives; do not add external icon fonts, downloads, or per-frame textures.
-- Use soft rounded white surfaces with restrained shadows. The background should remain cool white rather than pure white.
-- Keep the main window vertically scrollable with no horizontal overflow. Minimum tracking size is `820×700`; default size is `940×940`.
-- Use a light Win32 title bar that matches the ImGui canvas.
-- Keep the interface Korean-readable with the installed Windows Korean font fallback.
+- Set Win32 Per-Monitor V2 DPI awareness before creating the window.
+- Express default window dimensions and minimum tracking size in 96-DPI logical units, then scale them to the active monitor.
+- Scale ImGui style metrics and font rendering together. Handle `WM_DPICHANGED` when the window moves between monitors.
+- Keep channel-meter geometry responsive to available width and maintain legible labels at 100%, 150%, and 200% Windows scaling.
 
-## 3. Six-Channel VU Meter
+## VU meter
 
-- Preserve deterministic six-column placement for `FL`, `FR`, `C`, `LFE`, `SL`, and `SR`.
-- Sample shared-memory telemetry and update logarithmic ballistics at 30 Hz. Keep DX11 presentation vsynced to the monitor refresh rate.
-- Preserve fast attack, exponential release, and approximately 0.75-second peak hold. Blue/indigo is nominal, amber is warm, and red indicates near clipping.
+- Sample shared-memory telemetry, smooth levels, calculate dB values, and update peak-hold state every 16.67 ms (60 Hz).
+- Preserve a peak-hold duration of approximately 0.75 seconds (45 samples at 60 Hz).
+- Keep VSync presentation; the 60 Hz sampling cadence is independent of display refresh rate.
+- Preserve deterministic six-channel ordering: `FL`, `FR`, `C`, `LFE`, `SL`, and `SR`.
 
-## 4. Resource and Audio-Path Constraints
+## Resource and audio-path constraints
 
-- Avoid heap allocation, locks, filesystem access, or UI work in the real-time WASAPI path.
-- Do not modify `WasapiCapture → RingBuffer → SpdifEncoder → WasapiPassthrough/WasapiPcmOutput` for visual-only changes.
-- Keep Dear ImGui memory bounded: use the existing font atlas and vector drawing; font oversampling is 1.
-- When hidden in the system tray, do not render frames. Retain the existing 100 ms message/supervision wait and 500 ms engine-health check.
+- Do not add allocation, locks, filesystem access, or UI work to the WASAPI capture/encode/render hot path.
+- Do not alter `WasapiCapture → RingBuffer → SpdifEncoder → WasapiPassthrough/WasapiPcmOutput` for visual-only changes.
+- Keep UI telemetry sampling on the GUI thread. When the window is hidden to the system tray, do not render UI frames.
+- Generate icon resources during CMake configuration using `scripts/generate-app-icon.ps1`; no network access is needed.
 
-## 5. Interaction and State
+## Interaction and persistence
 
-- Settings changes must continue to call `TriggerApplySettings()` / `SaveConfiguration()` so the config files retain live hot-reload behavior.
+- Home exposes runtime status and quick controls; Monitoring exposes VU meters and existing diagnostics; Settings retains device, bitrate, upmix, latency, speaker-layout, mute, and gain controls; About identifies the build.
+- Continue using `TriggerApplySettings()`, `SaveConfiguration()`, and `WriteControlFile()` for live application and gain changes.
 - Preserve system-tray restore, pause/resume, and graceful engine shutdown.
-- Keep all device probing, routing, bitrate, latency, upmix, speaker-layout, mute, and per-channel trim controls intact.
