@@ -1011,6 +1011,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
+    // Per-monitor V2 DPI awareness keeps fonts and vector controls sharp on 4K displays.
+    if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        SetProcessDPIAware();
     HANDLE hSingleInstanceMutex = CreateMutexW(nullptr, FALSE, L"Local\\VirtualAc3DtsControlCenter_SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existingWnd = FindWindowW(L"VirtualAc3DtsControlCenter", nullptr);
@@ -1040,14 +1043,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
     };
     RegisterClassExW(&wc);
 
-    const int winWidth = 940;
-    const int winHeight = 940;
-    const int screenW = GetSystemMetrics(SM_CXSCREEN);
-    const int screenH = GetSystemMetrics(SM_CYSCREEN);
-    const int posX = std::max(0, (screenW - winWidth) / 2);
-    const int posY = std::max(0, (screenH - winHeight) / 2);
+    const UINT systemDpi=GetDpiForSystem();
+    g_uiDpiScale=std::clamp(static_cast<float>(systemDpi?systemDpi:96u)/96.0f,0.75f,3.0f);
+    const int winWidth=static_cast<int>(std::lround(1440.0f*g_uiDpiScale));
+    const int winHeight=static_cast<int>(std::lround(1000.0f*g_uiDpiScale));
+    const int screenW=GetSystemMetrics(SM_CXSCREEN);
+    const int screenH=GetSystemMetrics(SM_CYSCREEN);
+    const int posX=std::max(0,(screenW-winWidth)/2);
+    const int posY=std::max(0,(screenH-winHeight)/2);
 
-    g_hWnd = CreateWindowW(wc.lpszClassName, L"돌비 컨트롤 센터",
+    g_hWnd = CreateWindowW(wc.lpszClassName, L"Virtual AC-3 Encoder Dual",
                            WS_OVERLAPPEDWINDOW,
                            posX, posY, winWidth, winHeight, nullptr, nullptr, wc.hInstance, nullptr);
 
@@ -1097,6 +1102,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 
     SetupModernAudioStyle();
     SetupKoreanFont(io);
+    ImGui::GetStyle().ScaleAllSizes(g_uiDpiScale);
+    io.FontGlobalScale=g_uiDpiScale;
     ImGui_ImplWin32_Init(g_hWnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
