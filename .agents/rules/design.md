@@ -1,36 +1,27 @@
 ---
 trigger: model_decision
-description: Windows per-monitor DPI layout, native-resolution fonts, correct Dear ImGui item geometry, responsive cards, and 60 Hz audio meters.
+description: Taskbar, title-bar and tray icon consistency plus stable hero-card text alignment.
 ---
 
-# UI Design & DPI Rules — v1.0.18
+# Windows App Icon and Dashboard Alignment — v1.0.19
 
-## Layout correctness
+## Application icon surfaces
 
-- Any custom-drawn control that visually occupies space must submit a matching ImGui item (for example, `ImGui::Dummy`) so subsequent `SameLine()`, keyboard navigation, focus and hit-testing follow the visual geometry.
-- Card icon headings use a fixed icon tile followed by an actual layout item; never draw an icon at the current cursor and then place a label on the unchanged cursor.
-- The Home hero card uses a horizontal identity/status composition with a compact footer. Fixed-height dashboard cards do not own nested scrollbars; the page workspace scrolls only when its content exceeds the viewport.
-- Home layout labels sit above wide combo boxes. Primary blue actions use high-contrast white text.
-- Keep the cool-white canvas, elevated white cards, restrained blue/indigo accent, rounded corners and soft low-opacity shadows.
+- Use the same generated multi-size ICO resource (ID 101) for the PE resource, window class, HWND large icon, HWND small icon, notification-area icon, installer, Start menu shortcut, Startup shortcut, and existing pinned taskbar shortcut.
+- Load large and small icon frames separately with `LoadImageW`; do not use one small `LoadIconW` handle for both `ICON_BIG` and `ICON_SMALL`.
+- Assign `WNDCLASSEXW::hIcon` and `hIconSm`, then explicitly send `WM_SETICON` for both sizes after the actual monitor DPI is known.
+- Keep the current app resource as the fallback for titlebar/taskbar/tray. If the compiled resource is unavailable, load `{app}\app.ico` before falling back to the generic Windows icon.
+- On installer upgrade, update any existing user-pinned taskbar shortcut targeting `control_center.exe` to point its `IconLocation` at the new shared `app.ico`, save the shortcut, and notify Explorer that the shortcut item changed.
+- Do not clear the user's whole Windows icon cache or modify unrelated pinned shortcuts.
 
-## DPI and font rendering
+## Home hero-card alignment
 
-- Use Win32 Per-Monitor V2 awareness before window creation.
-- After creating the window, query `GetDpiForWindow(hwnd)`; do not infer the actual monitor DPI from `GetDpiForSystem()` alone.
-- Use `AdjustWindowRectExForDpi` to size the requested logical client area and center the window inside the monitor work area. Constrain startup size and minimum tracking size to the available work area.
-- Build the font atlas at native pixel size for the current monitor DPI. On `WM_DPICHANGED`, scale ImGui style metrics, rebuild the font atlas and recreate DX11 device objects.
-- Apply the same logical-to-physical scale to vector icons, shadows, spacing, card dimensions, sidebar controls and VU geometry.
-- Layout dimensions are expressed in 96-DPI logical units and converted using the current `g_uiDpiScale`. ImGui's already-scaled item dimensions must not be multiplied a second time.
+- Draw the brand waveform tile on the left.
+- Place all product identity text and status inside one dedicated child region to the right of the icon. Do not position the first line with a one-off absolute cursor coordinate and then issue following `Text` calls in the parent window; ImGui's parent cursor can reset subsequent lines to the card's left edge.
+- Keep the version/format footer below a separator.
+- Allocate slightly more width to the identity card while leaving sufficient area for the 6-channel VU card.
 
-## Audio monitoring and resource rules
+## Constraints
 
-- Update six-channel meter telemetry, ballistics and dB values at 60 Hz; preserve approximately 0.75-second peak hold (45 samples).
-- VSync presentation remains independent from the 60 Hz telemetry cadence.
-- Keep the UI telemetry read on the GUI thread. Do not add allocations, locks, filesystem access or GUI work to the WASAPI real-time capture/encode/render path.
-- When the window is hidden to the system tray, do not render UI frames.
-
-## Audio interaction constraints
-
-- Preserve all existing device selection, output format/bitrate, upmix, speaker layout, latency, safety buffer, mute and channel-gain controls.
-- Continue applying changes through `TriggerApplySettings()`, `SaveConfiguration()`, and `WriteControlFile()`.
-- Preserve system-tray restore, pause/resume, and graceful engine shutdown.
+- Preserve the existing 60 Hz six-channel VU cadence and peak hold.
+- Do not modify WASAPI capture, ring-buffer, encoding, or digital output code.

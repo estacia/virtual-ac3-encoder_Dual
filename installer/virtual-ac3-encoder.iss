@@ -1,7 +1,7 @@
 ; Virtual AC3 Encoder installer (Inno Setup 6). Per-user install, no admin required.
-; Build:  ISCC.exe /DAppVersion=1.0.18 /DSourceDir=<dist> /O. installer\virtual-ac3-encoder.iss
+; Build:  ISCC.exe /DAppVersion=1.0.19 /DSourceDir=<dist> /O. installer\virtual-ac3-encoder.iss
 #ifndef AppVersion
-  #define AppVersion "1.0.18"
+  #define AppVersion "1.0.19"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"
@@ -37,6 +37,7 @@ Source: "{#SourceDir}\README.md";         DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE";           DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\NOTICE.md";         DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\scripts\*";         DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs
+Source: "refresh-taskbar-icons.ps1";          DestDir: "{app}"; Flags: ignoreversion
 ; Don't overwrite the user's settings on upgrade:
 Source: "{#SourceDir}\virtual-ac3-encoder.conf"; DestDir: "{app}"; Flags: onlyifdoesntexist
 
@@ -59,6 +60,8 @@ Name: "{group}\Project page";          Filename: "https://github.com/PatalJunior
 Name: "{group}\Uninstall Dolby Control Center"; Filename: "{uninstallexe}"; IconFilename: "{app}\app.ico"
 
 [Run]
+; Refresh any existing pinned taskbar shortcut before launching the upgraded application:
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\refresh-taskbar-icons.ps1"" -AppDir ""{app}"""; Flags: runhidden waituntilterminated
 ; Launch the Control Center automatically upon installation:
 Filename: "{app}\control_center.exe"; Description: "Launch Dolby Control Center"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\QUICKSTART.txt"; Description: "Open the quick start (VB-CABLE setup)"; Flags: postinstall shellexec skipifsilent unchecked
