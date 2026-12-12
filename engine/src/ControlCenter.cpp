@@ -12,6 +12,7 @@
 #include <dxgi.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <tlhelp32.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -67,6 +68,8 @@ ID3D11DeviceContext*    g_pd3dDeviceContext = nullptr;
 IDXGISwapChain*         g_pSwapChain = nullptr;
 ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
 HWND                    g_hWnd = nullptr;
+HICON                   g_hAppIconBig = nullptr;
+HICON                   g_hAppIconSmall = nullptr;
 NOTIFYICONDATAW         g_notifyIconData{};
 
 // Process & File paths
@@ -567,6 +570,27 @@ void LoadConfiguration() {
     }
 }
 
+HICON LoadAppIcon(HINSTANCE instance, int width, int height) {
+    HICON icon=reinterpret_cast<HICON>(LoadImageW(
+        instance,MAKEINTRESOURCEW(101),IMAGE_ICON,width,height,LR_DEFAULTCOLOR));
+    if(icon) return icon;
+
+    const std::wstring iconPath=g_exeDir+L"\\app.ico";
+    icon=reinterpret_cast<HICON>(LoadImageW(
+        nullptr,iconPath.c_str(),IMAGE_ICON,width,height,LR_LOADFROMFILE|LR_DEFAULTCOLOR));
+    if(icon) return icon;
+
+    return reinterpret_cast<HICON>(LoadImageW(
+        nullptr,MAKEINTRESOURCEW(32512),IMAGE_ICON,width,height,LR_SHARED|LR_DEFAULTCOLOR));
+}
+
+void NotifyShellIconChanged() {
+    const std::wstring exePath=g_exeDir+L"\\control_center.exe";
+    const std::wstring iconPath=g_exeDir+L"\\app.ico";
+    SHChangeNotify(SHCNE_UPDATEITEM,SHCNF_PATHW,exePath.c_str(),nullptr);
+    SHChangeNotify(SHCNE_UPDATEITEM,SHCNF_PATHW,iconPath.c_str(),nullptr);
+}
+
 // System tray helpers
 void InitTrayIcon(HWND hwnd) {
     g_notifyIconData.cbSize = sizeof(NOTIFYICONDATAW);
@@ -574,9 +598,7 @@ void InitTrayIcon(HWND hwnd) {
     g_notifyIconData.uID = 1;
     g_notifyIconData.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_notifyIconData.uCallbackMessage = WM_TRAYICON;
-    HICON hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101));
-    if (!hIcon) hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512) /* IDI_APPLICATION */);
-    g_notifyIconData.hIcon = hIcon;
+    g_notifyIconData.hIcon = g_hAppIconSmall ? g_hAppIconSmall : g_hAppIconBig;
     wcscpy_s(g_notifyIconData.szTip, L"돌비 컨트롤 센터 (DTS / AC-3 5.1)");
     Shell_NotifyIconW(NIM_ADD, &g_notifyIconData);
 }
@@ -1069,14 +1091,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-    HICON hAppIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
-    if (!hAppIcon) hAppIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512) /* IDI_APPLICATION */);
+    const int initialBigW=std::max(32,GetSystemMetrics(SM_CXICON));
+    const int initialBigH=std::max(32,GetSystemMetrics(SM_CYICON));
+    const int initialSmallW=std::max(16,GetSystemMetrics(SM_CXSMICON));
+    const int initialSmallH=std::max(16,GetSystemMetrics(SM_CYSMICON));
+    g_hAppIconBig=LoadAppIcon(hInstance,initialBigW,initialBigH);
+    g_hAppIconSmall=LoadAppIcon(hInstance,initialSmallW,initialSmallH);
 
-    WNDCLASSEXW wc = {
-        sizeof(WNDCLASSEXW), CS_CLASSDC, WndProc, 0L, 0L, hInstance,
-        hAppIcon, LoadCursor(nullptr, IDC_ARROW),
-        nullptr, nullptr, L"VirtualAc3DtsControlCenter", nullptr
-    };
+    WNDCLASSEXW wc{};
+    wc.cbSize=sizeof(WNDCLASSEXW);
+    wc.style=CS_CLASSDC;
+    wc.lpfnWndProc=WndProc;
+    wc.hInstance=hInstance;
+    wc.hIcon=g_hAppIconBig;
+    wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
+    wc.lpszClassName=L"VirtualAc3DtsControlCenter";
+    wc.hIconSm=g_hAppIconSmall;
     RegisterClassExW(&wc);
 
     constexpr DWORD windowStyle=WS_OVERLAPPEDWINDOW;
@@ -1090,6 +1120,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         if(!windowDpi) windowDpi=GetDpiForSystem();
         if(!windowDpi) windowDpi=96;
         g_uiDpiScale=std::clamp(static_cast<float>(windowDpi)/96.0f,0.75f,3.0f);
+
+        const int bigIconW=std::max(32,MulDiv(32,static_cast<int>(windowDpi),96));
+        const int bigIconH=std::max(32,MulDiv(32,static_cast<int>(windowDpi),96));
+        const int smallIconW=std::max(16,MulDiv(16,static_cast<int>(windowDpi),96));
+        const int smallIconH=std::max(16,MulDiv(16,static_cast<int>(windowDpi),96));
+        HICON dpiBig=LoadAppIcon(hInstance,bigIconW,bigIconH);
+        HICON dpiSmall=LoadAppIcon(hInstance,smallIconW,smallIconH);
+        if(dpiBig) {
+            if(g_hAppIconBig) DestroyIcon(g_hAppIconBig);
+            g_hAppIconBig=dpiBig;
+            SetClassLongPtrW(g_hWnd,GCLP_HICON,reinterpret_cast<LONG_PTR>(g_hAppIconBig));
+        }
+        if(dpiSmall) {
+            if(g_hAppIconSmall) DestroyIcon(g_hAppIconSmall);
+            g_hAppIconSmall=dpiSmall;
+            SetClassLongPtrW(g_hWnd,GCLP_HICONSM,reinterpret_cast<LONG_PTR>(g_hAppIconSmall));
+        }
+        SendMessageW(g_hWnd,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(g_hAppIconBig));
+        SendMessageW(g_hWnd,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(g_hAppIconSmall));
 
         RECT frame{0,0,
             static_cast<LONG>(std::lround(1440.0f*g_uiDpiScale)),
@@ -1133,9 +1182,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         DwmSetWindowAttribute(g_hWnd, DWMWA_CAPTION_COLOR, &captionColor, sizeof(captionColor));
     }
 
-    if (hAppIcon && g_hWnd) {
-        SendMessageW(g_hWnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hAppIcon));
-        SendMessageW(g_hWnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hAppIcon));
+    if(g_hWnd) {
+        if(g_hAppIconBig)
+            SendMessageW(g_hWnd,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(g_hAppIconBig));
+        if(g_hAppIconSmall)
+            SendMessageW(g_hWnd,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(g_hAppIconSmall));
+        NotifyShellIconChanged();
     }
 
     if (!CreateDeviceD3D(g_hWnd)) {
@@ -1273,7 +1325,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         if(g_activePage==0) {
             const float availW=ImGui::GetContentRegionAvail().x;
             const float gap=ImGui::GetStyle().ItemSpacing.x;
-            const float heroW=(availW-gap)*0.35f;
+            const float heroW=std::clamp((availW-gap)*0.38f,Ui(380.0f),Ui(580.0f));
             DrawSoftCardShadow(248.0f);
             ImGui::BeginChild("HomeHeroCard",ImVec2(heroW,Ui(248.0f)),true,
                               ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
@@ -1286,13 +1338,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                             54.0f,IM_COL32(55,91,239,255));
 
             const float heroTextX=heroPos.x+Ui(98.0f);
+            const float heroTextW=std::max(Ui(190.0f),heroW-Ui(116.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0.0f,0.0f));
             ImGui::SetCursorScreenPos(ImVec2(heroTextX,heroPos.y+Ui(2.0f)));
+            ImGui::BeginChild("HomeHeroText",ImVec2(heroTextW,Ui(104.0f)),false,
+                              ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar|
+                              ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
             ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
             ImGui::TextDisabled("Dolby Control Center");
             const ImVec4 statusColor=isRunning?ImVec4(.15f,.67f,.43f,1.0f):
                 (g_engineEnabled?ImVec4(.82f,.54f,.14f,1.0f):ImVec4(.50f,.55f,.63f,1.0f));
             DrawStatusPill(isRunning?"Encoding":(g_engineEnabled?"Waiting":"Stopped"),statusColor);
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
 
             ImGui::SetCursorScreenPos(ImVec2(heroPos.x,heroPos.y+Ui(112.0f)));
             ImGui::Separator();
