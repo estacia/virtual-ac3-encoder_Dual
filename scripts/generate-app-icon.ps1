@@ -96,7 +96,11 @@ public static class Vac3IconGenerator
     }
 }
 "@
-Add-Type -TypeDefinition $source -ReferencedAssemblies System.Drawing
+$drawingAssemblies = @(
+    [System.Drawing.Bitmap].Assembly.Location,
+    [System.Drawing.RectangleF].Assembly.Location
+) | Select-Object -Unique
+Add-Type -TypeDefinition $source -ReferencedAssemblies $drawingAssemblies
 $root = Split-Path -Parent $PSScriptRoot
 [Vac3IconGenerator]::WriteIcon((Join-Path $root "engine\src\app.ico"))
 [Vac3IconGenerator]::WriteIcon((Join-Path $root "installer\app.ico"))
