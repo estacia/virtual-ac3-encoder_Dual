@@ -1153,73 +1153,171 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        // Full-window dashboard; the child cards keep the hierarchy clear while
-        // allowing the settings area to scroll vertically on smaller displays.
-        RECT rect;
-        GetClientRect(g_hWnd, &rect);
-        ImGui::SetNextWindowPos(ImVec2(0, 0));
-        ImGui::SetNextWindowSize(ImVec2(static_cast<float>(rect.right), static_cast<float>(rect.bottom)));
-        ImGui::Begin("MainControlPanel", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-        // --- Dashboard header ---
-        DrawSoftCardShadow(72.0f);
-        ImGui::BeginChild("HeaderCard", ImVec2(0, 72), true);
-        const ImVec2 headerPos = ImGui::GetCursorScreenPos();
-        DrawIconTile(ImGui::GetWindowDrawList(), ControlIcon::Brand, ImVec2(headerPos.x, headerPos.y + 2.0f), 38.0f);
-        const ImVec4 statusColor = isRunning
-            ? ImVec4(0.16f, 0.66f, 0.43f, 1.0f)
-            : (g_engineEnabled ? ImVec4(0.83f, 0.55f, 0.13f, 1.0f) : ImVec4(0.48f, 0.53f, 0.62f, 1.0f));
-        const char* statusText = isRunning ? "인코딩 중" : (g_engineEnabled ? "엔진 연결 대기" : "출력 중지");
-        ImGui::SetCursorScreenPos(ImVec2(headerPos.x + 50.0f, headerPos.y + 4.0f));
-        ImGui::TextColored(ImVec4(0.13f, 0.16f, 0.23f, 1.0f), "돌비 컨트롤 센터");
-        ImGui::SameLine(0.0f, 12.0f);
-        DrawStatusPill(statusText, statusColor);
-        ImGui::SetCursorScreenPos(ImVec2(headerPos.x + 50.0f, headerPos.y + 34.0f));
-        ImGui::TextDisabled("버전 %s  ·  DTS 5.1  ·  Dolby Digital AC-3  ·  PCM 2.0", VAC3_VERSION);
+        // Main application shell: persistent navigation + responsive dashboard workspace.
+        RECT rect;
+        GetClientRect(g_hWnd,&rect);
+        ImGui::SetNextWindowPos(ImVec2(0,0));
+        ImGui::SetNextWindowSize(ImVec2(static_cast<float>(rect.right),static_cast<float>(rect.bottom)));
+        ImGui::Begin("MainControlPanel",nullptr,
+                     ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoCollapse|
+                     ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|
+                     ImGuiWindowFlags_NoBringToFrontOnFocus|ImGuiWindowFlags_NoScrollbar);
+
+        ImGui::BeginChild("NavigationSidebar",ImVec2(202.0f,0.0f),true,
+                          ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::SetCursorPosY(18.0f);
+        const ImVec2 brandPos=ImGui::GetCursorScreenPos();
+        ImDrawList* sidebarDraw=ImGui::GetWindowDrawList();
+        sidebarDraw->AddRectFilled(brandPos,ImVec2(brandPos.x+78.0f,brandPos.y+78.0f),
+                                   IM_COL32(237,242,255,255),22.0f);
+        DrawControlIcon(sidebarDraw,ControlIcon::Brand,
+                        ImVec2(brandPos.x+39.0f,brandPos.y+39.0f),52.0f,
+                        IM_COL32(57,91,238,255));
+        ImGui::Dummy(ImVec2(78.0f,86.0f));
+        ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
+        ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
+        ImGui::TextDisabled("v%s",VAC3_VERSION);
+        ImGui::Spacing();
+        ImGui::Spacing();
+        if(DrawSidebarButton("Home",ControlIcon::Home,0,g_activePage))g_activePage=0;
+        ImGui::Spacing();
+        if(DrawSidebarButton("Monitoring",ControlIcon::Pulse,1,g_activePage))g_activePage=1;
+        ImGui::Spacing();
+        if(DrawSidebarButton("Settings",ControlIcon::Tuning,2,g_activePage))g_activePage=2;
+        ImGui::Spacing();
+        if(DrawSidebarButton("About",ControlIcon::Info,3,g_activePage))g_activePage=3;
+
+        const float sidebarRemaining=ImGui::GetContentRegionAvail().y;
+        if(sidebarRemaining>116.0f)ImGui::SetCursorPosY(ImGui::GetCursorPosY()+sidebarRemaining-108.0f);
+        ImGui::Separator();
+        DrawStatusPill(isRunning?"Running":"Paused",
+            isRunning?ImVec4(.16f,.66f,.43f,1.0f):ImVec4(.51f,.56f,.65f,1.0f));
+        ImGui::TextDisabled("Dolby Control Center");
         ImGui::EndChild();
 
+        ImGui::SameLine(0.0f,12.0f);
+        ImGui::BeginChild("PageWorkspace",ImVec2(0.0f,0.0f),false,
+                          ImGuiWindowFlags_AlwaysVerticalScrollbar);
+        ImGui::TextDisabled(g_activePage==0?"DASHBOARD  /  HOME":
+                            g_activePage==1?"DASHBOARD  /  MONITORING":
+                            g_activePage==2?"PREFERENCES  /  SETTINGS":"INFORMATION  /  ABOUT");
         ImGui::Spacing();
 
-        // --- Primary output control ---
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-        if (isRunning) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.65f, 0.40f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.75f, 0.45f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.55f, 0.35f, 1.0f));
-            if (ImGui::Button("인코딩 중  ·  클릭하여 광출력 중지", ImVec2(-1, 42))) {
-                g_engineEnabled = false;
-                StopEngine();
+        if(g_activePage==0) {
+            const float availW=ImGui::GetContentRegionAvail().x;
+            const float gap=ImGui::GetStyle().ItemSpacing.x;
+            const float heroW=(availW-gap)*0.35f;
+            DrawSoftCardShadow(248.0f);
+            ImGui::BeginChild("HomeHeroCard",ImVec2(heroW,248.0f),true);
+            const ImVec2 heroPos=ImGui::GetCursorScreenPos();
+            ImDrawList* d=ImGui::GetWindowDrawList();
+            d->AddRectFilled(heroPos,ImVec2(heroPos.x+78.0f,heroPos.y+78.0f),
+                             IM_COL32(239,243,255,255),22.0f);
+            DrawControlIcon(d,ControlIcon::Brand,ImVec2(heroPos.x+39.0f,heroPos.y+39.0f),
+                            54.0f,IM_COL32(55,91,239,255));
+            ImGui::Dummy(ImVec2(78.0f,88.0f));
+            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
+            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
+            ImGui::TextDisabled("Dolby Control Center");
+            ImGui::Spacing();
+            const ImVec4 statusColor=isRunning?ImVec4(.15f,.67f,.43f,1.0f):
+                (g_engineEnabled?ImVec4(.82f,.54f,.14f,1.0f):ImVec4(.50f,.55f,.63f,1.0f));
+            DrawStatusPill(isRunning?"Encoding":(g_engineEnabled?"Waiting":"Stopped"),statusColor);
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextDisabled("v%s  ·  DTS 5.1  ·  AC-3 5.1  ·  PCM 2.0",VAC3_VERSION);
+            ImGui::EndChild();
+            ImGui::SameLine(0.0f,gap);
+
+            DrawSoftCardShadow(248.0f);
+            ImGui::BeginChild("HomeMeterCard",ImVec2(0.0f,248.0f),true);
+            DrawSpeakerVUMeters(isRunning);
+            ImGui::EndChild();
+
+            ImGui::Spacing();
+            const float halfW=(ImGui::GetContentRegionAvail().x-gap)*0.5f;
+            DrawSoftCardShadow(168.0f);
+            ImGui::BeginChild("HomeChannelCard",ImVec2(halfW,168.0f),true);
+            DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Surround,ImGui::GetCursorScreenPos(),32.0f);
+            ImGui::SameLine(0.0f,10.0f);
+            ImGui::Text("Channel Mode");
+            ImGui::Spacing();
+            const char* homeLayouts[]={"5.1  (Center + Sub)","4.1  (No Center)","4.0  (No Center / Sub)"};
+            if(ImGui::Combo("Speaker layout##home",&g_speakerLayout,homeLayouts,IM_ARRAYSIZE(homeLayouts)))
+                TriggerApplySettings();
+            ImGui::TextDisabled("Upmix routing: %s",
+                g_upmixMode==8?"Time-domain Matrix":g_upmixMode==9?"Matrix + Native 5.1":
+                g_upmixMode==7?"Off":"Dynamic / selected mode");
+            ImGui::EndChild();
+            ImGui::SameLine(0.0f,gap);
+
+            DrawSoftCardShadow(168.0f);
+            ImGui::BeginChild("HomeStatusCard",ImVec2(0.0f,168.0f),true);
+            DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Pulse,ImGui::GetCursorScreenPos(),32.0f);
+            ImGui::SameLine(0.0f,10.0f);
+            ImGui::Text("Encoding Status");
+            ImGui::Spacing();
+            const char* modeName=g_outputMode==0?"DTS":g_outputMode==1?"Dolby Digital AC-3":"PCM Stereo";
+            const int bitRateKbps=g_outputMode==0?(g_dtsBitrate==0?1536:768):
+                                  g_outputMode==1?(g_ac3Bitrate==0?640:448):0;
+            ImGui::Text("Format    %s",modeName);
+            if(bitRateKbps>0)ImGui::Text("Bitrate   %d kbps",bitRateKbps);
+            else ImGui::Text("Bitrate   Uncompressed PCM");
+            ImGui::Text("Latency   %s",g_latencyPreset==0?"Extreme":g_latencyPreset==1?"Fast":
+                        g_latencyPreset==2?"Balanced":g_latencyPreset==3?"Safe":"Relaxed");
+            ImGui::EndChild();
+
+            ImGui::Spacing();
+            const float outputW=(ImGui::GetContentRegionAvail().x-gap)*0.58f;
+            DrawSoftCardShadow(154.0f);
+            ImGui::BeginChild("HomeOutputCard",ImVec2(outputW,154.0f),true);
+            DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Devices,ImGui::GetCursorScreenPos(),32.0f);
+            ImGui::SameLine(0.0f,10.0f);
+            ImGui::Text("Output Device");
+            ImGui::Spacing();
+            std::string outputSummary="광출력 장치 자동 검색";
+            if(!g_outAutoSpdif&&g_selectedOutDevice>=0&&
+               static_cast<size_t>(g_selectedOutDevice)<g_renderDevices.size())
+                outputSummary=ToUtf8(g_renderDevices[static_cast<size_t>(g_selectedOutDevice)].name);
+            ImGui::TextWrapped("%s",outputSummary.c_str());
+            if(ImGui::Button("Manage audio devices"))g_activePage=2;
+            ImGui::EndChild();
+            ImGui::SameLine(0.0f,gap);
+
+            DrawSoftCardShadow(154.0f);
+            ImGui::BeginChild("HomeActionsCard",ImVec2(0.0f,154.0f),true);
+            DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Tuning,ImGui::GetCursorScreenPos(),32.0f);
+            ImGui::SameLine(0.0f,10.0f);
+            ImGui::Text("Quick Actions");
+            ImGui::Spacing();
+            if(isRunning) {
+                if(ImGui::Button("Stop output",ImVec2(132.0f,42.0f))) {
+                    g_engineEnabled=false;
+                    StopEngine();
+                }
+            } else {
+                if(ImGui::Button("Start encoding",ImVec2(132.0f,42.0f))) {
+                    g_engineEnabled=true;
+                    SaveConfiguration();
+                    StartEngine();
+                }
             }
-            ImGui::PopStyleColor(3);
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.28f, 0.32f, 0.38f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.40f, 0.48f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.25f, 0.30f, 1.0f));
-            if (ImGui::Button(g_engineEnabled ? "엔진 연결 대기  ·  클릭하여 다시 시작" : "출력 중지됨  ·  클릭하여 인코딩 시작", ImVec2(-1, 42))) {
-                g_engineEnabled = true;
-                SaveConfiguration();
+            ImGui::SameLine();
+            if(ImGui::Button("Restart engine",ImVec2(132.0f,42.0f))) {
+                g_engineEnabled=true;
                 StartEngine();
             }
-            ImGui::PopStyleColor(3);
-        }
-        ImGui::PopStyleVar();
-
-        ImGui::Spacing();
-
-        // --- Live channel meters ---
-        DrawSoftCardShadow(222.0f);
-        ImGui::BeginChild("MeterCard", ImVec2(0, 222), true);
-        DrawSpeakerVUMeters(isRunning);
-        ImGui::EndChild();
-
-        ImGui::Spacing();
-
-        // --- Live diagnostics ---
-        if (DrawSectionCollapsingHeader(ControlIcon::Pulse, "실시간 진단 정보")) {
+            ImGui::EndChild();
+        } else if(g_activePage==1) {
+            ImGui::Text("Live Audio Monitoring");
+            ImGui::TextDisabled("Six-channel peak levels · 60 updates per second");
+            DrawSoftCardShadow(340.0f);
+            ImGui::BeginChild("MonitorMeterCard",ImVec2(0.0f,340.0f),true);
+            DrawSpeakerVUMeters(isRunning);
+            ImGui::EndChild();
+            ImGui::Spacing();
+if (DrawSectionCollapsingHeader(ControlIcon::Pulse, "실시간 진단 정보")) {
             const MeterSharedState* state = g_meterMem.IsOpen() ? g_meterMem.Get() : nullptr;
             if (state && state->version >= 4) {
                 const unsigned long long dropped = ReadMeterCounter(&state->captureDroppedFrames);
@@ -1304,8 +1402,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 
         ImGui::Spacing();
 
-        // --- Audio devices and output format ---
-        if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출력 형식", ImGuiTreeNodeFlags_DefaultOpen)) {
+
+        } else if(g_activePage==2) {
+            ImGui::Text("Audio & Encoder Settings");
+            ImGui::TextDisabled("Changes are applied live to the running audio engine.");
+            ImGui::Spacing();
+if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출력 형식", ImGuiTreeNodeFlags_DefaultOpen)) {
             // Loopback Capture Toggle
             if (ImGui::Checkbox("재생 장치에서 캡처 (렌더 전용 가상 5.1 장치에 필요)", &g_loopback)) {
                 const auto& newDevs = g_loopback ? g_renderDevices : g_captureDevices;
@@ -1546,7 +1648,33 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             }
         }
 
-        ImGui::End();
+
+        } else {
+            ImGui::BeginChild("AboutHeroCard",ImVec2(0.0f,260.0f),true);
+            const ImVec2 aboutPos=ImGui::GetCursorScreenPos();
+            ImDrawList* d=ImGui::GetWindowDrawList();
+            d->AddRectFilled(aboutPos,ImVec2(aboutPos.x+92.0f,aboutPos.y+92.0f),
+                             IM_COL32(239,243,255,255),24.0f);
+            DrawControlIcon(d,ControlIcon::Brand,ImVec2(aboutPos.x+46.0f,aboutPos.y+46.0f),
+                            64.0f,IM_COL32(55,91,239,255));
+            ImGui::Dummy(ImVec2(92.0f,102.0f));
+            ImGui::Text("Virtual AC-3 Encoder Dual");
+            ImGui::TextDisabled("Dolby Control Center  ·  Version %s",VAC3_VERSION);
+            ImGui::Separator();
+            ImGui::TextWrapped("Windows real-time audio processor for Dolby Digital (AC-3), DTS, and PCM stereo output. The control center configures the WASAPI engine and monitors six-channel audio levels.");
+            ImGui::EndChild();
+            ImGui::Spacing();
+            ImGui::Text("Audio engine");
+            ImGui::BulletText("WASAPI capture and digital passthrough");
+            ImGui::BulletText("FFmpeg AC-3 / DTS real-time encoding");
+            ImGui::BulletText("Six-channel speaker routing and live trims");
+            ImGui::BulletText("DirectX 11 hardware-accelerated interface");
+            ImGui::Spacing();
+            ImGui::TextDisabled("GitHub: estacia / virtual-ac3-encoder_Dual");
+        }
+
+        ImGui::EndChild(); // PageWorkspace
+        ImGui::End(); // MainControlPanel
 
         // Rendering
         ImGui::Render();
