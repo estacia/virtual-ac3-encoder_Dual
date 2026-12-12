@@ -109,7 +109,7 @@ if(MSVC)
 endif()
 # Version string (override from CI: -DVAC3_VERSION=0.1.0). Use a generated header so the
 # quoting survives the VS generator (embedded-quote compile defs don't).
-set(VAC3_VERSION "1.0.18" CACHE STRING "Engine version string")
+set(VAC3_VERSION "1.0.19" CACHE STRING "Engine version string")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.h.in"
                "${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h" @ONLY)
 target_include_directories(engine PRIVATE
@@ -139,7 +139,7 @@ target_include_directories(control_center PRIVATE
   "${IMGUI_DIR}"
   "${IMGUI_DIR}/backends"
 )
-target_link_libraries(control_center PRIVATE comctl32 ole32 propsys d3d11 dxgi dwmapi winmm)
+target_link_libraries(control_center PRIVATE comctl32 ole32 propsys d3d11 dxgi dwmapi shell32 winmm)
 target_compile_definitions(control_center PRIVATE UNICODE _UNICODE)
 if(MSVC)
   target_compile_options(control_center PRIVATE /W4 /permissive- /utf-8)

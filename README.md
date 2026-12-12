@@ -101,6 +101,11 @@ flowchart TD
 
 
 
+
+### v1.0.19 taskbar icon and dashboard alignment
+
+The Windows control center loads separate large and small application icon frames from the generated multi-size ICO, assigns both to the window class and HWND, and uses the current small icon in the notification area. On install/upgrade, the pinned taskbar shortcut that targets `control_center.exe` is updated to use the shared `app.ico`. The Home identity card puts all product text inside a dedicated child layout so the product name lines share the same left edge.
+
 ### High-DPI display support
 
 The Control Center uses Windows Per-Monitor V2 DPI awareness. The dashboard, typography, and controls scale with the active monitor (including 150% and 200% scaling) and re-scale when the window moves between displays. The six-channel VU display updates telemetry and level ballistics at 60 Hz while retaining VSync presentation. The matching waveform application icon is generated automatically during CMake configuration and embedded into the executables and installer.
