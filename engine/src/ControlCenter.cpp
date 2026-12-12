@@ -818,62 +818,105 @@ void SetupKoreanFont(ImGuiIO& io) {
 
 // 6-channel VU meters renderer (100% static mathematical layout, zero jitter)
 // Sample telemetry and logarithmic ballistics at 30 Hz; retain vsynced display presentation.
+// Six-channel VU meter. Telemetry, ballistics and dB conversion update at 60 Hz;
+// VSync can present at the display refresh rate without re-reading shared memory each frame.
 void DrawSpeakerVUMeters(bool isRunning) {
-    ImGui::TextColored(ImVec4(.25f,.31f,.43f,1),"실시간 채널 레벨");
-    constexpr float colWidth=62,colSpacing=8,barWidth=26,meterHeight=116;
-    constexpr float totalWidth=6*colWidth+5*colSpacing;
+    ImGui::TextColored(ImVec4(.25f,.31f,.43f,1),"실시간 6채널 레벨");
+    constexpr float colSpacing=14.0f;
+    const ImVec2 avail=ImGui::GetContentRegionAvail();
+    const float totalWidth=std::max(320.0f,avail.x);
+    const float colWidth=(totalWidth-5.0f*colSpacing)/6.0f;
+    const float barWidth=std::clamp(colWidth*.42f,24.0f,58.0f);
+    const float meterHeight=std::clamp(avail.y-ImGui::GetTextLineHeight()*2.0f-44.0f,112.0f,236.0f);
+
     static std::array<float,6> raw{};
     static std::array<float,6> levelDb{{-60,-60,-60,-60,-60,-60}};
     static std::array<float,6> holdDb{{-60,-60,-60,-60,-60,-60}};
-    static auto last=std::chrono::steady_clock::now();static bool first=true;
+    static auto last=std::chrono::steady_clock::now();
+    static bool first=true;
     const auto now=std::chrono::steady_clock::now();
-    if(first||now-last>=std::chrono::milliseconds(33)) {
-        const float dt=first?1.0f/30.0f:std::clamp(std::chrono::duration<float>(now-last).count(),.001f,.100f);
-        first=false;last=now;raw.fill(0);
-        if(isRunning&&g_meterMem.IsOpen()) {
+    constexpr auto sampleInterval=std::chrono::nanoseconds(16666667); // 60.000 Hz
+    if(first || now-last>=sampleInterval) {
+        const float dt=first?1.0f/60.0f:
+            std::clamp(std::chrono::duration<float>(now-last).count(),.001f,.050f);
+        first=false;
+        last=now;
+        raw.fill(0.0f);
+        if(isRunning && g_meterMem.IsOpen()) {
             const MeterSharedState* state=g_meterMem.Get();
-            if(state&&state->active)for(size_t i=0;i<6;++i)raw[i]=state->peakLevels[i];
+            if(state && state->active) {
+                for(size_t i=0;i<6;++i) raw[i]=state->peakLevels[i];
+            }
         }
-        const float attack=1.0f-std::exp(-dt/.015f),decay=std::exp(-dt*4.5f);
+        const float attack=1.0f-std::exp(-dt/.015f);
+        const float decay=std::exp(-dt*4.5f);
         for(size_t i=0;i<6;++i) {
             const float target=std::clamp(raw[i],0.0f,1.0f);
-            if(target>=g_smoothedPeaks[i])g_smoothedPeaks[i]+=(target-g_smoothedPeaks[i])*attack;
-            else g_smoothedPeaks[i]*=decay;
-            if(target>=g_peakHold[i]){g_peakHold[i]=target;g_peakHoldFrames[i]=23;}
-            else if(g_peakHoldFrames[i]>0)--g_peakHoldFrames[i];
-            else g_peakHold[i]*=std::exp(-dt*2.5f);
-            levelDb[i]=g_smoothedPeaks[i]>.0001f?std::clamp(20.0f*std::log10(g_smoothedPeaks[i]),-60.0f,0.0f):-60.0f;
-            holdDb[i]=g_peakHold[i]>.0001f?std::clamp(20.0f*std::log10(g_peakHold[i]),-60.0f,0.0f):-60.0f;
+            if(target>=g_smoothedPeaks[i])
+                g_smoothedPeaks[i]+=(target-g_smoothedPeaks[i])*attack;
+            else
+                g_smoothedPeaks[i]*=decay;
+
+            if(target>=g_peakHold[i]) {
+                g_peakHold[i]=target;
+                g_peakHoldFrames[i]=45; // 0.75 seconds at a 60 Hz meter update
+            } else if(g_peakHoldFrames[i]>0) {
+                --g_peakHoldFrames[i];
+            } else {
+                g_peakHold[i]*=std::exp(-dt*2.5f);
+            }
+            levelDb[i]=g_smoothedPeaks[i]>.0001f?
+                std::clamp(20.0f*std::log10(g_smoothedPeaks[i]),-60.0f,0.0f):-60.0f;
+            holdDb[i]=g_peakHold[i]>.0001f?
+                std::clamp(20.0f*std::log10(g_peakHold[i]),-60.0f,0.0f):-60.0f;
         }
     }
-    ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 p=ImGui::GetCursorScreenPos();
-    p.x+=std::max(0.0f,(ImGui::GetContentRegionAvail().x-totalWidth)*.5f);
-    const float textH=ImGui::GetTextLineHeight(),top=p.y+textH+9,bottom=top+meterHeight,textY=bottom+7;
+
+    ImDrawList* d=ImGui::GetWindowDrawList();
+    ImVec2 p=ImGui::GetCursorScreenPos();
+    const float headerH=ImGui::GetTextLineHeight();
+    const float top=p.y+headerH+12.0f;
+    const float bottom=top+meterHeight;
+    const float textY=bottom+10.0f;
     for(size_t i=0;i<6;++i) {
         const float x=p.x+static_cast<float>(i)*(colWidth+colSpacing);
         const float norm=std::clamp((levelDb[i]+60.0f)/60.0f,0.0f,1.0f);
         const float bx=x+(colWidth-barWidth)*.5f;
         const ImVec2 lo(bx,top),hi(bx+barWidth,bottom);
-        const char* name=kChannelNames[i];ImVec2 nameSize=ImGui::CalcTextSize(name);
+        const char* name=kChannelNames[i];
+        const ImVec2 nameSize=ImGui::CalcTextSize(name);
         d->AddText(ImVec2(x+(colWidth-nameSize.x)*.5f,p.y),IM_COL32(83,98,126,255),name);
-        d->AddRectFilled(lo,hi,IM_COL32(235,240,248,255),6);
-        d->AddRect(lo,hi,IM_COL32(219,226,238,255),6);
+        d->AddRectFilled(lo,hi,IM_COL32(235,240,248,255),7.0f);
+        d->AddRect(lo,hi,IM_COL32(219,226,238,255),7.0f);
         if(norm>.01f) {
-            float h=norm*(meterHeight-3);ImVec2 f0(bx+2,hi.y-h),f1(hi.x-2,hi.y-2);
-            ImU32 c0=IM_COL32(54,111,246,255),c1=IM_COL32(91,77,226,255);
-            if(levelDb[i]>-3){c0=IM_COL32(231,78,91,255);c1=IM_COL32(208,65,93,255);}
-            else if(levelDb[i]>-12){c0=IM_COL32(239,165,63,255);c1=IM_COL32(225,133,58,255);}
+            const float h=norm*(meterHeight-3.0f);
+            const ImVec2 f0(bx+2.0f,hi.y-h),f1(hi.x-2.0f,hi.y-2.0f);
+            ImU32 c0=IM_COL32(54,137,250,255),c1=IM_COL32(80,71,232,255);
+            if(levelDb[i]>-3.0f) {
+                c0=IM_COL32(231,78,91,255);c1=IM_COL32(208,65,93,255);
+            } else if(levelDb[i]>-12.0f) {
+                c0=IM_COL32(239,165,63,255);c1=IM_COL32(225,133,58,255);
+            }
             d->AddRectFilledMultiColor(f0,f1,c0,c0,c1,c1);
         }
         const float hold=std::clamp((holdDb[i]+60.0f)/60.0f,0.0f,1.0f);
-        if(hold>.02f){float y=hi.y-hold*meterHeight;d->AddLine(ImVec2(bx+1,y),ImVec2(hi.x-1,y),IM_COL32(48,67,128,220),1.5f);}
-        char label[16];ImU32 tc=IM_COL32(59,71,94,255);
-        if(g_channelMute[i]){strcpy_s(label,"음소거");tc=IM_COL32(207,75,88,255);}
-        else if(levelDb[i]<=-59.5f){strcpy_s(label,"무음");tc=IM_COL32(139,150,169,255);}
-        else snprintf(label,sizeof(label),"%.1f dB",levelDb[i]);
-        ImVec2 ls=ImGui::CalcTextSize(label);d->AddText(ImVec2(x+(colWidth-ls.x)*.5f,textY),tc,label);
+        if(hold>.02f) {
+            const float y=hi.y-hold*meterHeight;
+            d->AddLine(ImVec2(bx+1.0f,y),ImVec2(hi.x-1.0f,y),IM_COL32(48,67,128,225),2.0f);
+        }
+        char label[20];
+        ImU32 tc=IM_COL32(59,71,94,255);
+        if(g_channelMute[i]) {
+            strcpy_s(label,"음소거");tc=IM_COL32(207,75,88,255);
+        } else if(levelDb[i]<=-59.5f) {
+            strcpy_s(label,"무음");tc=IM_COL32(139,150,169,255);
+        } else {
+            snprintf(label,sizeof(label),"%.1f dB",levelDb[i]);
+        }
+        const ImVec2 ls=ImGui::CalcTextSize(label);
+        d->AddText(ImVec2(x+(colWidth-ls.x)*.5f,textY),tc,label);
     }
-    ImGui::Dummy(ImVec2(totalWidth,(textY+textH+7)-p.y));
+    ImGui::Dummy(ImVec2(totalWidth,(textY+headerH+8.0f)-p.y));
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -929,8 +972,20 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-        info->ptMinTrackSize.x = 820;
-        info->ptMinTrackSize.y = 700;
+        info->ptMinTrackSize.x = static_cast<LONG>(std::lround(1120.0f*g_uiDpiScale));
+        info->ptMinTrackSize.y = static_cast<LONG>(std::lround(760.0f*g_uiDpiScale));
+        return 0;
+    }
+
+    case WM_DPICHANGED: {
+        const UINT dpi=HIWORD(wParam);
+        const RECT* suggested=reinterpret_cast<const RECT*>(lParam);
+        if(suggested) {
+            SetWindowPos(hWnd,nullptr,suggested->left,suggested->top,
+                         suggested->right-suggested->left,suggested->bottom-suggested->top,
+                         SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        if(dpi>0) ApplyUiDpiScale(static_cast<float>(dpi)/96.0f);
         return 0;
     }
 
