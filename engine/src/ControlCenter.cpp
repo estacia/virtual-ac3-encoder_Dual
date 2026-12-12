@@ -601,49 +601,6 @@ void ShowTrayContextMenu(HWND hwnd) {
     DestroyMenu(hMenu);
 }
 
-bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int activePage) {
-    ImGui::PushID(page);
-    const float width=ImGui::GetContentRegionAvail().x;
-    const ImVec2 size(width,Ui(52.0f));
-    const bool pressed=ImGui::InvisibleButton("##navigation",size);
-    const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
-    const bool hovered=ImGui::IsItemHovered();
-    ImDrawList* d=ImGui::GetWindowDrawList();
-    if(page==activePage) {
-        d->AddRectFilledMultiColor(a,b,IM_COL32(55,137,255,255),IM_COL32(58,83,244,255),
-                                   IM_COL32(58,83,244,255),IM_COL32(55,137,255,255));
-        d->AddRect(a,b,IM_COL32(255,255,255,90),13.0f,0,1.0f);
-    } else if(hovered) {
-        d->AddRectFilled(a,b,IM_COL32(230,237,251,255),13.0f);
-    }
-    const ImU32 iconColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(91,108,143,255);
-    const ImU32 textColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(67,81,111,255);
-    DrawControlIcon(d,icon,ImVec2(a.x+Ui(27.0f),(a.y+b.y)*0.5f),22.0f,iconColor);
-    d->AddText(ImVec2(a.x+Ui(51.0f),a.y+(size.y-ImGui::GetTextLineHeight())*0.5f),textColor,label);
-    ImGui::PopID();
-    return pressed;
-}
-
-void SetupKoreanFont(ImGuiIO& io, float pixelSize);
-
-void ApplyUiDpiScale(float newScale) {
-    newScale=std::clamp(newScale,0.75f,3.0f);
-    if(std::fabs(newScale-g_uiDpiScale)<0.01f) return;
-    if(ImGui::GetCurrentContext()) {
-        ImGui::GetStyle().ScaleAllSizes(newScale/g_uiDpiScale);
-        if(g_imguiRendererReady) {
-            ImGui_ImplDX11_InvalidateDeviceObjects();
-            ImGuiIO& io=ImGui::GetIO();
-            io.Fonts->Clear();
-            SetupKoreanFont(io,15.0f*newScale);
-            io.Fonts->Build();
-            ImGui_ImplDX11_CreateDeviceObjects();
-            io.FontGlobalScale=1.0f;
-        }
-    }
-    g_uiDpiScale=newScale;
-}
-
 // DirectX 11 helpers
 bool CreateDeviceD3D(HWND hWnd) {
     DXGI_SWAP_CHAIN_DESC sd;
@@ -742,6 +699,49 @@ void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, I
         dot(0,-5,1.4f);line(0,-1,0,6,t*1.25f);break;
     }
 }
+bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int activePage) {
+    ImGui::PushID(page);
+    const float width=ImGui::GetContentRegionAvail().x;
+    const ImVec2 size(width,Ui(52.0f));
+    const bool pressed=ImGui::InvisibleButton("##navigation",size);
+    const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+    const bool hovered=ImGui::IsItemHovered();
+    ImDrawList* d=ImGui::GetWindowDrawList();
+    if(page==activePage) {
+        d->AddRectFilledMultiColor(a,b,IM_COL32(55,137,255,255),IM_COL32(58,83,244,255),
+                                   IM_COL32(58,83,244,255),IM_COL32(55,137,255,255));
+        d->AddRect(a,b,IM_COL32(255,255,255,90),13.0f,0,1.0f);
+    } else if(hovered) {
+        d->AddRectFilled(a,b,IM_COL32(230,237,251,255),13.0f);
+    }
+    const ImU32 iconColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(91,108,143,255);
+    const ImU32 textColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(67,81,111,255);
+    DrawControlIcon(d,icon,ImVec2(a.x+Ui(27.0f),(a.y+b.y)*0.5f),22.0f,iconColor);
+    d->AddText(ImVec2(a.x+Ui(51.0f),a.y+(size.y-ImGui::GetTextLineHeight())*0.5f),textColor,label);
+    ImGui::PopID();
+    return pressed;
+}
+
+void SetupKoreanFont(ImGuiIO& io, float pixelSize);
+
+void ApplyUiDpiScale(float newScale) {
+    newScale=std::clamp(newScale,0.75f,3.0f);
+    if(std::fabs(newScale-g_uiDpiScale)<0.01f) return;
+    if(ImGui::GetCurrentContext()) {
+        ImGui::GetStyle().ScaleAllSizes(newScale/g_uiDpiScale);
+        if(g_imguiRendererReady) {
+            ImGui_ImplDX11_InvalidateDeviceObjects();
+            ImGuiIO& io=ImGui::GetIO();
+            io.Fonts->Clear();
+            SetupKoreanFont(io,15.0f*newScale);
+            io.Fonts->Build();
+            ImGui_ImplDX11_CreateDeviceObjects();
+            io.FontGlobalScale=1.0f;
+        }
+    }
+    g_uiDpiScale=newScale;
+}
+
 void DrawIconTile(ImDrawList* draw, ControlIcon icon, ImVec2 p, float tile=34.0f) {
     const float px=Ui(tile);
     draw->AddRectFilled(p,ImVec2(p.x+px,p.y+px),IM_COL32(235,241,255,255),Ui(10));
