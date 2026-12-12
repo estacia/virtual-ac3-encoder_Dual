@@ -36,6 +36,7 @@
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
 #include "MeterSharedState.h"
+#include "Version.h"
 
 // Forward declare message handler from imgui_impl_win32.cpp
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -107,7 +108,7 @@ std::array<int, 6> g_peakHoldFrames{{0, 0, 0, 0, 0, 0}};
 
 const std::array<const char*, 6> kChannelNames{{"FL", "FR", "C", "LFE", "SL", "SR"}};
 const std::array<const char*, 6> kChannelFullNames{{
-    "Front Left", "Front Right", "Center (Dialog)", "Subwoofer / LFE", "Surround Left", "Surround Right"
+    "전방 왼쪽", "전방 오른쪽", "센터(대사)", "서브우퍼 / LFE", "서라운드 왼쪽", "서라운드 오른쪽"
 }};
 const std::array<const char*, 6> kGainKeys{{"fl_db", "fr_db", "c_db", "lfe_db", "sl_db", "sr_db"}};
 
@@ -127,6 +128,16 @@ std::string ToUtf8(const std::wstring& value) {
     if (n <= 1) return {};
     std::string out(static_cast<size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, out.data(), n, nullptr, nullptr);
+    out.resize(static_cast<size_t>(n - 1));
+    return out;
+}
+
+std::string ToAnsi(const std::wstring& value) {
+    if (value.empty()) return {};
+    const int n = WideCharToMultiByte(CP_ACP, 0, value.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_ACP, 0, value.c_str(), -1, out.data(), n, nullptr, nullptr);
     out.resize(static_cast<size_t>(n - 1));
     return out;
 }
@@ -562,7 +573,7 @@ void InitTrayIcon(HWND hwnd) {
     HICON hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101));
     if (!hIcon) hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512) /* IDI_APPLICATION */);
     g_notifyIconData.hIcon = hIcon;
-    wcscpy_s(g_notifyIconData.szTip, L"Dolby Control Center (DTS / AC3 5.1)");
+    wcscpy_s(g_notifyIconData.szTip, L"돌비 컨트롤 센터 (DTS / AC-3 5.1)");
     Shell_NotifyIconW(NIM_ADD, &g_notifyIconData);
 }
 
@@ -574,12 +585,12 @@ void ShowTrayContextMenu(HWND hwnd) {
     POINT pt;
     GetCursorPos(&pt);
     HMENU hMenu = CreatePopupMenu();
-    InsertMenuW(hMenu, 0, MF_BYPOSITION | MF_STRING, ID_TRAY_RESTORE, L"Open Control Center");
+    InsertMenuW(hMenu, 0, MF_BYPOSITION | MF_STRING, ID_TRAY_RESTORE, L"컨트롤 센터 열기");
     const bool isRunning = EngineRunning();
     InsertMenuW(hMenu, 1, MF_BYPOSITION | MF_STRING, ID_TRAY_TOGGLE,
-                isRunning ? L"Disable (Release S/PDIF)" : L"Enable Encoding");
+                isRunning ? L"출력 중지 (광출력 해제)" : L"인코딩 시작");
     InsertMenuW(hMenu, 2, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
-    InsertMenuW(hMenu, 3, MF_BYPOSITION | MF_STRING, ID_TRAY_EXIT, L"Exit");
+    InsertMenuW(hMenu, 3, MF_BYPOSITION | MF_STRING, ID_TRAY_EXIT, L"프로그램 종료");
 
     SetForegroundWindow(hwnd);
     TrackPopupMenu(hMenu, TPM_RIGHTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
@@ -649,6 +660,8 @@ void SetupModernAudioStyle() {
     style.TabRounding       = 5.0f;
     style.WindowBorderSize  = 1.0f;
     style.FrameBorderSize   = 1.0f;
+    style.ChildRounding     = 9.0f;
+    style.ChildBorderSize   = 1.0f;
     style.ItemSpacing       = ImVec2(10.0f, 8.0f);
     style.ItemInnerSpacing  = ImVec2(8.0f, 6.0f);
     style.WindowPadding     = ImVec2(16.0f, 16.0f);
@@ -691,14 +704,42 @@ void SetupModernAudioStyle() {
     colors[ImGuiCol_PlotHistogram]         = ImVec4(0.15f, 0.85f, 0.65f, 1.00f);
 }
 
+void SetupKoreanFont(ImGuiIO& io) {
+    std::array<wchar_t, MAX_PATH> windowsDir{};
+    const UINT length = GetWindowsDirectoryW(windowsDir.data(), static_cast<UINT>(windowsDir.size()));
+    if (length > 0 && length < static_cast<UINT>(windowsDir.size())) {
+        const std::array<const wchar_t*, 3> fontFiles{{L"malgun.ttf", L"gulim.ttc", L"batang.ttc"}};
+        for (const wchar_t* fontFile : fontFiles) {
+            std::wstring fontPath(windowsDir.data(), length);
+            fontPath += L"\\Fonts\\";
+            fontPath += fontFile;
+            if (GetFileAttributesW(fontPath.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+
+            ImFontConfig config{};
+            config.OversampleH = 2;
+            config.OversampleV = 1;
+            config.PixelSnapH = false;
+            if (ImFont* koreanFont = io.Fonts->AddFontFromFileTTF(
+                    ToAnsi(fontPath).c_str(), 16.0f, &config, io.Fonts->GetGlyphRangesKorean())) {
+                io.FontDefault = koreanFont;
+                return;
+            }
+        }
+    }
+
+    // Keep the interface usable if the system font is missing.
+    io.FontDefault = io.Fonts->AddFontDefault();
+}
+
 // 6-channel VU meters renderer (100% static mathematical layout, zero jitter)
 void DrawSpeakerVUMeters(bool isRunning) {
-    ImGui::TextColored(ImVec4(0.7f, 0.75f, 0.8f, 1.0f), "REAL-TIME 5.1 SPEAKER METERS");
+    ImGui::TextColored(ImVec4(0.7f, 0.75f, 0.8f, 1.0f), "실시간 5.1 채널 레벨");
 
     const float colWidth = 56.0f;
     const float colSpacing = 10.0f;
     const float barWidth = 24.0f;
     const float meterHeight = 130.0f;
+    const float totalWidth = 6.0f * colWidth + 5.0f * colSpacing;
 
     // Read shared memory levels
     std::array<float, 6> rawPeaks{{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
@@ -711,7 +752,8 @@ void DrawSpeakerVUMeters(bool isRunning) {
     }
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
-    const ImVec2 startPos = ImGui::GetCursorScreenPos();
+    ImVec2 startPos = ImGui::GetCursorScreenPos();
+    startPos.x += std::max(0.0f, (ImGui::GetContentRegionAvail().x - totalWidth) * 0.5f);
     const float headerH = ImGui::GetTextLineHeight();
     const float meterTopY = startPos.y + headerH + 6.0f;
     const float meterBottomY = meterTopY + meterHeight;
@@ -794,10 +836,10 @@ void DrawSpeakerVUMeters(bool isRunning) {
         char dbText[16];
         ImU32 textColor = IM_COL32(235, 240, 245, 255);
         if (g_channelMute[i]) {
-            strcpy_s(dbText, "MUTE");
+            strcpy_s(dbText, "음소거");
             textColor = IM_COL32(220, 80, 80, 255);
         } else if (db <= -59.5f) {
-            strcpy_s(dbText, "-inf");
+            strcpy_s(dbText, "무음");
             textColor = IM_COL32(130, 140, 150, 255);
         } else {
             snprintf(dbText, sizeof(dbText), "%.1f", db);
@@ -808,7 +850,6 @@ void DrawSpeakerVUMeters(bool isRunning) {
     }
 
     // Advance cursor past the entire static meter block
-    const float totalWidth = 6.0f * colWidth + 5.0f * colSpacing;
     const float totalHeight = (textY + headerH + 6.0f) - startPos.y;
     ImGui::Dummy(ImVec2(totalWidth, totalHeight));
 }
@@ -929,7 +970,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
     const int posX = std::max(0, (screenW - winWidth) / 2);
     const int posY = std::max(0, (screenH - winHeight) / 2);
 
-    g_hWnd = CreateWindowW(wc.lpszClassName, L"Dolby Control Center",
+    g_hWnd = CreateWindowW(wc.lpszClassName, L"돌비 컨트롤 센터",
                            WS_OVERLAPPEDWINDOW,
                            posX, posY, winWidth, winHeight, nullptr, nullptr, wc.hInstance, nullptr);
 
@@ -978,6 +1019,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
     io.IniFilename = nullptr; // Don't create imgui.ini
 
     SetupModernAudioStyle();
+    SetupKoreanFont(io);
     ImGui_ImplWin32_Init(g_hWnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
@@ -1020,13 +1062,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             }
         }
 
+        // The window stays resident in the tray. Avoid driving the DX11/ImGui
+        // frame loop while hidden; wake for messages or at 100 ms so engine
+        // supervision and shared-memory reconnection remain responsive.
+        if (!IsWindowVisible(g_hWnd)) {
+            MsgWaitForMultipleObjectsEx(0, nullptr, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            continue;
+        }
+
         const bool isRunning = EngineRunning();
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        // Single fullscreen ImGui window matching the client area
+        // Full-window dashboard; the child cards keep the hierarchy clear while
+        // allowing the settings area to scroll vertically on smaller displays.
         RECT rect;
         GetClientRect(g_hWnd, &rect);
         ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -1036,13 +1087,27 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
 
-        // --- 1. Master Power Bar ---
+        // --- Dashboard header ---
+        ImGui::BeginChild("HeaderCard", ImVec2(0, 72), true);
+        ImGui::TextColored(ImVec4(0.13f, 0.75f, 0.85f, 1.0f), "돌비 컨트롤 센터");
+        ImGui::SameLine();
+        const ImVec4 statusColor = isRunning
+            ? ImVec4(0.15f, 0.85f, 0.65f, 1.0f)
+            : (g_engineEnabled ? ImVec4(0.95f, 0.68f, 0.25f, 1.0f) : ImVec4(0.55f, 0.60f, 0.66f, 1.0f));
+        const char* statusText = isRunning ? "인코딩 중" : (g_engineEnabled ? "엔진 연결 대기" : "출력 중지");
+        ImGui::TextColored(statusColor, "%s", statusText);
+        ImGui::TextDisabled("버전 %s  ·  실시간 디지털 오디오  ·  DTS 5.1  ·  돌비 디지털 5.1  ·  PCM 2.0", VAC3_VERSION);
+        ImGui::EndChild();
+
+        ImGui::Spacing();
+
+        // --- Primary output control ---
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
         if (isRunning) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.65f, 0.40f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.75f, 0.45f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.55f, 0.35f, 1.0f));
-            if (ImGui::Button("[ ACTIVE: ENCODING TO S/PDIF ]  (Click to Disable & Release Port)", ImVec2(-1, 38))) {
+            if (ImGui::Button("인코딩 중  ·  클릭하여 광출력 중지", ImVec2(-1, 42))) {
                 g_engineEnabled = false;
                 StopEngine();
             }
@@ -1051,7 +1116,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.28f, 0.32f, 0.38f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.40f, 0.48f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.25f, 0.30f, 1.0f));
-            if (ImGui::Button("[ DISABLED: S/PDIF RELEASED ]  (Click to Enable Encoding)", ImVec2(-1, 38))) {
+            if (ImGui::Button(g_engineEnabled ? "엔진 연결 대기  ·  클릭하여 다시 시작" : "출력 중지됨  ·  클릭하여 인코딩 시작", ImVec2(-1, 42))) {
                 g_engineEnabled = true;
                 SaveConfiguration();
                 StartEngine();
@@ -1061,14 +1126,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::PopStyleVar();
 
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
 
-        // --- 2. Real-Time VU Meters ---
+        // --- Live channel meters ---
+        ImGui::BeginChild("MeterCard", ImVec2(0, 222), true);
         DrawSpeakerVUMeters(isRunning);
+        ImGui::EndChild();
 
         ImGui::Spacing();
-        if (ImGui::CollapsingHeader("STREAM DIAGNOSTICS")) {
+
+        // --- Live diagnostics ---
+        if (ImGui::CollapsingHeader("실시간 진단 정보")) {
             const MeterSharedState* state = g_meterMem.IsOpen() ? g_meterMem.Get() : nullptr;
             if (state && state->version >= 4) {
                 const unsigned long long dropped = ReadMeterCounter(&state->captureDroppedFrames);
@@ -1082,16 +1149,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 const unsigned int ringCapacity = static_cast<unsigned int>(
                     ReadMeterLong(&state->ringCapacityFrames));
                 const double rate = state->sampleRate ? static_cast<double>(state->sampleRate) : 48000.0;
-                ImGui::Text("Capture dropped: %llu frames (%.2f ms)",
+                ImGui::TextWrapped("입력 누락: %llu 프레임 (%.2f ms)",
                     dropped, 1000.0 * static_cast<double>(dropped) / rate);
-                ImGui::Text("Output underruns: %llu frames / %llu packets (%.2f ms)",
+                ImGui::TextWrapped("출력 끊김: %llu 프레임 / %llu 패킷 (%.2f ms)",
                     underrunFrames, underrunPackets,
                     1000.0 * static_cast<double>(underrunFrames) / rate);
-                ImGui::Text("WASAPI errors: %llu | Render event timeouts: %llu",
+                ImGui::TextWrapped("WASAPI 오류: %llu  ·  렌더 이벤트 시간 초과: %llu회",
                     wasapiErrors, eventTimeouts);
-                ImGui::Text("Drift correction: %llu frames (%.2f ms)",
+                ImGui::TextWrapped("클록 드리프트 보정: %llu 프레임 (%.2f ms)",
                     driftTrim, 1000.0 * static_cast<double>(driftTrim) / rate);
-                ImGui::Text("Ring fill: %llu / %u frames | peak: %llu frames",
+                ImGui::TextWrapped("오디오 버퍼: %llu / %u 프레임  ·  최대: %llu 프레임",
                     ringFill, ringCapacity, ringPeak);
 
                 const unsigned int queueBursts = static_cast<unsigned int>(
@@ -1108,73 +1175,73 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 const unsigned long long renderMaxUs = ReadMeterCounter(&state->renderEventMaxUs);
                 const unsigned long long pipelineFrames =
                     ringFill + pendingFrames + renderBufferFrames;
-                ImGui::Text("Encoder queue: %u bursts | pending before WASAPI: %u frames (%.2f ms)",
+                ImGui::TextWrapped("인코더 대기열: %u 버스트  ·  WASAPI 전 대기: %u 프레임 (%.2f ms)",
                     queueBursts, pendingFrames,
                     1000.0 * static_cast<double>(pendingFrames) / rate);
-                ImGui::Text("Active burst remaining: %u | WASAPI render buffer: %u frames (%.2f ms)",
+                ImGui::TextWrapped("현재 버스트 잔여: %u  ·  WASAPI 렌더 버퍼: %u 프레임 (%.2f ms)",
                     activeBurstRemaining, renderBufferFrames,
                     1000.0 * static_cast<double>(renderBufferFrames) / rate);
-                ImGui::Text("Estimated pipeline queued: %llu frames (%.2f ms; excludes decoder/device latency)",
+                ImGui::TextWrapped("파이프라인 대기 추정: %llu 프레임 (%.2f ms, 디코더·장치 지연 제외)",
                     pipelineFrames, 1000.0 * static_cast<double>(pipelineFrames) / rate);
-                ImGui::Text("Encode time: last %llu / max %llu us | Render event: last %llu / max %llu us",
+                ImGui::TextWrapped("인코딩 시간: 최근 %llu / 최대 %llu us  ·  렌더 이벤트: 최근 %llu / 최대 %llu us",
                     encodeLastUs, encodeMaxUs, renderLastUs, renderMaxUs);
 
                 const LONG filterState = ReadMeterLong(&state->surroundFilterState);
                 const LONG filterHop = ReadMeterLong(&state->surroundFilterHopFrames);
                 const unsigned long long filterFifo = ReadMeterCounter(&state->surroundFilterFifoFrames);
                 const LONG filterTarget = ReadMeterLong(&state->surroundFilterTargetFrames);
-                const char* filterLabel = "Disabled";
+                const char* filterLabel = "사용 안 함";
                 switch (filterState) {
-                    case 1: filterLabel = "Stereo FFT upmix"; break;
-                    case 2: filterLabel = "Dynamic stereo FFT upmix"; break;
-                    case 3: filterLabel = "FFT warm-up"; break;
-                    case 4: filterLabel = "Native 5.1 - FFT bypassed"; break;
-                    case 5: filterLabel = "Native hold - FFT pre-warmed"; break;
-                    case 6: filterLabel = "Time-domain Matrix - waiting for input"; break;
-                    case 7: filterLabel = "Time-domain Matrix active (stereo detected)"; break;
-                    case 8: filterLabel = "Native 5.1/7.1 preserved (matrix bypassed)"; break;
-                    case 9: filterLabel = "Center fold-down active (LFE handling follows 4.1/4.0 layout)"; break;
-                    case 10: filterLabel = "Centerless surround upmix active (LFE follows 4.1/4.0 layout)"; break;
+                    case 1: filterLabel = "스테레오 FFT 업믹스"; break;
+                    case 2: filterLabel = "다이내믹 스테레오 FFT 업믹스"; break;
+                    case 3: filterLabel = "FFT 준비 중"; break;
+                    case 4: filterLabel = "네이티브 5.1 · FFT 우회"; break;
+                    case 5: filterLabel = "네이티브 입력 유지 · FFT 사전 준비"; break;
+                    case 6: filterLabel = "타임 도메인 매트릭스 · 입력 대기"; break;
+                    case 7: filterLabel = "타임 도메인 매트릭스 적용 중 (스테레오 감지)"; break;
+                    case 8: filterLabel = "네이티브 5.1 / 7.1 유지 (매트릭스 우회)"; break;
+                    case 9: filterLabel = "센터 다운믹스 적용 중 (4.1 / 4.0 레이아웃)"; break;
+                    case 10: filterLabel = "센터 없는 서라운드 업믹스 적용 중 (4.1 / 4.0 레이아웃)"; break;
                     default: break;
                 }
-                ImGui::Text("Upmix processing: %s", filterLabel);
+                ImGui::TextWrapped("업믹스 처리: %s", filterLabel);
                 if (filterHop > 0) {
-                    ImGui::Text("FFT hop: %ld frames (%.2f ms) | FIFO: %llu / %ld frames (%.2f / %.2f ms)",
+                    ImGui::TextWrapped("FFT 홉: %ld 프레임 (%.2f ms)  ·  FIFO: %llu / %ld 프레임 (%.2f / %.2f ms)",
                         filterHop, 1000.0 * static_cast<double>(filterHop) / rate,
                         filterFifo, filterTarget,
                         1000.0 * static_cast<double>(filterFifo) / rate,
                         1000.0 * static_cast<double>(filterTarget) / rate);
-                    ImGui::TextDisabled("FFT hop/FIFO figures describe the upmix filter only, not total output latency.");
+                    ImGui::TextDisabled("FFT 홉과 FIFO는 업믹스 필터 기준이며 전체 출력 지연 시간은 아닙니다.");
                 }
             } else {
-                ImGui::TextDisabled("Waiting for engine telemetry (restart the audio engine if needed).");
+                ImGui::TextDisabled("엔진 진단 정보를 기다리는 중입니다. 잠시 후 다시 확인해 주세요.");
             }
         }
 
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
 
-        // --- 3. Audio Routing & Hardware Configuration ---
-        if (ImGui::CollapsingHeader("AUDIO ROUTING & FORMAT", ImGuiTreeNodeFlags_DefaultOpen)) {
+        // --- Audio devices and output format ---
+        if (ImGui::CollapsingHeader("오디오 장치 및 출력 형식", ImGuiTreeNodeFlags_DefaultOpen)) {
             // Loopback Capture Toggle
-            if (ImGui::Checkbox("WASAPI Loopback Capture (required for render-only virtual 5.1)", &g_loopback)) {
+            if (ImGui::Checkbox("재생 장치에서 캡처 (렌더 전용 가상 5.1 장치에 필요)", &g_loopback)) {
                 const auto& newDevs = g_loopback ? g_renderDevices : g_captureDevices;
                 g_selectedInDevice = FindDeviceBySubstring(newDevs, g_loopback ? "CABLE Input" : "CABLE Output");
                 if (g_selectedInDevice < 0 && !newDevs.empty()) g_selectedInDevice = 0;
                 TriggerApplySettings();
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep enabled when using the render-only Virtual AC3 Encoder 5.1 WaveRT device. Disable only when selecting a real recording endpoint such as VB-CABLE CABLE Output; that path can request a low-latency IAudioClient3 shared-mode period.");
-            ImGui::SameLine();
-            ImGui::TextDisabled(g_loopback ? "(Render endpoint: Windows engine default period)" : "(Recording endpoint: IAudioClient3 5 ms request when supported; 10 ms in Safe/Relaxed)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("가상 5.1 렌더 전용 장치를 사용할 때 켜 두세요. VB-CABLE CABLE Output처럼 실제 녹음 장치를 선택한 경우에만 끄면 낮은 지연 시간의 공유 모드를 요청할 수 있습니다.");
+            ImGui::NewLine();
+            ImGui::TextDisabled(g_loopback ? "재생 장치 · Windows 기본 오디오 주기" : "녹음 장치 · 지원 시 5 ms (안정 / 여유 모드에서는 10 ms)");
 
             const auto& inDevs = g_loopback ? g_renderDevices : g_captureDevices;
 
             // Input Device
             std::string inCurrentName = (g_selectedInDevice >= 0 && static_cast<size_t>(g_selectedInDevice) < inDevs.size())
-                ? ToUtf8(inDevs[static_cast<size_t>(g_selectedInDevice)].name) : "Select Input...";
-            const char* inComboLabel = g_loopback ? "Input Device (Playback / Loopback)" : "Input Device (Recording / Mic)";
-            if (ImGui::BeginCombo(inComboLabel, inCurrentName.c_str())) {
+                ? ToUtf8(inDevs[static_cast<size_t>(g_selectedInDevice)].name) : "입력 장치 선택";
+            const char* inComboLabel = g_loopback ? "재생 / 루프백 장치" : "녹음 장치";
+            ImGui::TextDisabled("%s", inComboLabel);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##input_device", inCurrentName.c_str())) {
                 for (int i = 0; i < static_cast<int>(inDevs.size()); ++i) {
                     const bool isSel = (g_selectedInDevice == i);
                     if (ImGui::Selectable(ToUtf8(inDevs[static_cast<size_t>(i)].name).c_str(), isSel)) {
@@ -1186,28 +1253,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 ImGui::EndCombo();
             }
 
-            // Output S/PDIF Device
-            std::vector<int> compatibleIndices;
-            for (int i = 0; i < static_cast<int>(g_renderDevices.size()); ++i) {
-                if (g_showAllRenderDevices || IsOutputAllowedForMode(g_renderDevices[static_cast<size_t>(i)], g_outputMode)) {
-                    compatibleIndices.push_back(i);
-                }
-            }
-
+            // Output S/PDIF Device. Iterate in place to avoid allocating a
+            // temporary index vector on every rendered frame.
             std::string outCurrentName;
             if (g_outAutoSpdif) {
-                outCurrentName = "[Auto-Detect First S/PDIF Optical Port] (out_spdif=1)";
+                outCurrentName = "광출력 장치 자동 검색";
             } else if (g_selectedOutDevice >= 0 && static_cast<size_t>(g_selectedOutDevice) < g_renderDevices.size()) {
                 const auto& dev = g_renderDevices[static_cast<size_t>(g_selectedOutDevice)];
                 outCurrentName = ToUtf8(dev.name);
-                if (dev.isSpdif) outCurrentName += " [SPDIF]";
+                if (dev.isSpdif) outCurrentName += " [광출력]";
             } else {
-                outCurrentName = "Select Output...";
+                outCurrentName = "출력 장치 선택";
             }
 
-            if (ImGui::BeginCombo("Digital Output (S/PDIF)", outCurrentName.c_str())) {
+            ImGui::TextDisabled("디지털 출력 (S/PDIF)");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##digital_output", outCurrentName.c_str())) {
                 const bool isAutoSel = g_outAutoSpdif;
-                if (ImGui::Selectable("[Auto-Detect First S/PDIF Optical Port] (Recommended)", isAutoSel)) {
+                if (ImGui::Selectable("광출력 장치 자동 검색 (권장)", isAutoSel)) {
                     g_outAutoSpdif = true;
                     TriggerApplySettings();
                 }
@@ -1215,40 +1278,39 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 
                 ImGui::Separator();
 
-                if (compatibleIndices.empty()) {
-                    ImGui::TextDisabled("  (No devices found supporting this mode)");
-                } else {
-                    for (int i : compatibleIndices) {
-                        const bool isSel = (!g_outAutoSpdif && g_selectedOutDevice == i);
-                        const auto& dev = g_renderDevices[static_cast<size_t>(i)];
-                        std::string devLabel = ToUtf8(dev.name);
-                        if (dev.isSpdif) devLabel += " [SPDIF]";
-                        if (dev.supportsDts && dev.supportsAc3) devLabel += " (DTS+AC3)";
-                        else if (dev.supportsDts) devLabel += " (DTS)";
-                        else if (dev.supportsAc3) devLabel += " (AC3)";
-                        else devLabel += " (PCM Only)";
+                bool hasCompatibleDevice = false;
+                for (int i = 0; i < static_cast<int>(g_renderDevices.size()); ++i) {
+                    const auto& dev = g_renderDevices[static_cast<size_t>(i)];
+                    if (!g_showAllRenderDevices && !IsOutputAllowedForMode(dev, g_outputMode)) continue;
+                    hasCompatibleDevice = true;
+                    const bool isSel = (!g_outAutoSpdif && g_selectedOutDevice == i);
+                    std::string devLabel = ToUtf8(dev.name);
+                    if (dev.isSpdif) devLabel += " [광출력]";
+                    if (dev.supportsDts && dev.supportsAc3) devLabel += " (DTS + AC-3)";
+                    else if (dev.supportsDts) devLabel += " (DTS)";
+                    else if (dev.supportsAc3) devLabel += " (AC-3)";
+                    else devLabel += " (PCM 전용)";
 
-                        if (ImGui::Selectable(devLabel.c_str(), isSel)) {
-                            g_outAutoSpdif = false;
-                            g_selectedOutDevice = i;
-                            TriggerApplySettings();
-                        }
-                        if (isSel) ImGui::SetItemDefaultFocus();
+                    if (ImGui::Selectable(devLabel.c_str(), isSel)) {
+                        g_outAutoSpdif = false;
+                        g_selectedOutDevice = i;
+                        TriggerApplySettings();
                     }
+                    if (isSel) ImGui::SetItemDefaultFocus();
                 }
+                if (!hasCompatibleDevice) ImGui::TextDisabled("현재 출력 형식을 지원하는 장치가 없습니다.");
                 ImGui::EndCombo();
             }
 
-            ImGui::SameLine();
-            if (ImGui::Button("Refresh Devices")) {
+            if (ImGui::Button("장치 새로 고침")) {
                 RefreshDevices();
             }
 
-            ImGui::Checkbox("Show all system audio outputs (including incompatible / analog)", &g_showAllRenderDevices);
+            ImGui::Checkbox("호환되지 않는 장치와 아날로그 출력도 표시", &g_showAllRenderDevices);
 
             // Output Format
-            const char* modes[] = { "DTS 5.1 Surround", "Dolby Digital 5.1 (AC3)", "PCM Stereo 2.0 (Pass-through)" };
-            if (ImGui::Combo("Encoder Mode", &g_outputMode, modes, IM_ARRAYSIZE(modes))) {
+            const char* modes[] = { "DTS 5.1 서라운드", "돌비 디지털 5.1 (AC-3)", "PCM 스테레오 2.0 (통과 출력)" };
+            if (ImGui::Combo("출력 형식", &g_outputMode, modes, IM_ARRAYSIZE(modes))) {
                 if (!g_outAutoSpdif && g_selectedOutDevice >= 0 && static_cast<size_t>(g_selectedOutDevice) < g_renderDevices.size()) {
                     if (!IsOutputAllowedForMode(g_renderDevices[static_cast<size_t>(g_selectedOutDevice)], g_outputMode)) {
                         g_outAutoSpdif = true; // Fallback to auto if selected device is incompatible
@@ -1259,92 +1321,95 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
 
             // Bitrates
             if (g_outputMode == 0) { // DTS
-                const char* dtsRates[] = { "1536 kbps (Full-Rate Core - Maximum Fidelity)", "768 kbps (Half-Rate Core - High Compatibility)" };
-                if (ImGui::Combo("DTS Bitrate", &g_dtsBitrate, dtsRates, IM_ARRAYSIZE(dtsRates))) {
+                const char* dtsRates[] = { "1536 kbps (최고 음질)", "768 kbps (높은 호환성)" };
+                if (ImGui::Combo("DTS 비트레이트", &g_dtsBitrate, dtsRates, IM_ARRAYSIZE(dtsRates))) {
                     TriggerApplySettings();
                 }
             } else if (g_outputMode == 1) { // AC3
-                const char* ac3Rates[] = { "640 kbps (Maximum Optical Quality)", "448 kbps (Standard DVD Rate)" };
-                if (ImGui::Combo("AC3 Bitrate", &g_ac3Bitrate, ac3Rates, IM_ARRAYSIZE(ac3Rates))) {
+                const char* ac3Rates[] = { "640 kbps (최고 광출력 음질)", "448 kbps (DVD 표준)" };
+                if (ImGui::Combo("AC-3 비트레이트", &g_ac3Bitrate, ac3Rates, IM_ARRAYSIZE(ac3Rates))) {
                     TriggerApplySettings();
                 }
             }
 
-            // Latency Presets
+        }
+
+        ImGui::Spacing();
+
+        // --- Surround processing and latency ---
+        if (ImGui::CollapsingHeader("서라운드 및 지연 시간", ImGuiTreeNodeFlags_DefaultOpen)) {
             const char* latencies[] = {
-                "Extreme (AC-3/DTS: 128/512 samples) - Lowest Cushion",
-                "Fast (384/640 samples) - Low Latency",
-                "Balanced (512/768 samples) - Recommended",
-                "Safe (768/1024 samples) - High Stability",
-                "Relaxed (1024/1536 samples) - Conservative"
+                "최저 지연 (AC-3 / DTS: 128 / 512 샘플)",
+                "빠르게 (384 / 640 샘플)",
+                "균형 (512 / 768 샘플, 권장)",
+                "안정 (768 / 1024 샘플)",
+                "여유 (1024 / 1536 샘플)"
             };
-            if (ImGui::Combo("Latency Preset", &g_latencyPreset, latencies, IM_ARRAYSIZE(latencies))) {
+            if (ImGui::Combo("지연 시간 설정", &g_latencyPreset, latencies, IM_ARRAYSIZE(latencies))) {
                 TriggerApplySettings();
             }
 
-            if (ImGui::Checkbox("Override SafeFrames (experimental)", &g_useCustomSafeFrames)) {
+            if (ImGui::Checkbox("안전 버퍼 직접 설정 (실험적)", &g_useCustomSafeFrames)) {
                 if (g_useCustomSafeFrames && g_safeFrames <= 0)
                     g_safeFrames = 128;
                 TriggerApplySettings();
             }
             if (g_useCustomSafeFrames) {
-                if (ImGui::SliderInt("SafeFrames (samples)", &g_safeFrames, 32, 1536, "%d")) {
+                if (ImGui::SliderInt("안전 버퍼 (샘플)", &g_safeFrames, 32, 1536, "%d")) {
                     TriggerApplySettings();
                 }
-                ImGui::TextDisabled("Lower values reduce the input cushion but increase dropout risk. Try 128 first; 64 is aggressive.");
+                ImGui::TextDisabled("값을 낮추면 지연은 줄지만 끊김이 생길 수 있습니다. 먼저 128을 사용해 보세요.");
             }
 
-            // Stereo Upmixing
             const char* upmixes[] = {
-                "Dynamic Surround 5.1 (Auto: Center + Sub + Rears for Stereo, 5.1 Untouched)",
-                "Front Stage 3.1 (Center + Subwoofer / LFE, Rears Silent - Home Theater)",
-                "Front Stage 3.0 (Center + Front L/R, No Sub / Rears - HDMI ARC / Soundbar)",
-                "Stereo + Sub 2.1 (Front L/R + Subwoofer / LFE, Center & Rears Silent)",
-                "Always Surround 5.1 (Forced 5.1 on All Audio)",
-                "Always Front Stage 3.1 (Forced 3.1 on All Audio - Rears Silent)",
-                "Dual Stereo Copy (FL->SL / FR->SR, No Upmix, Native 5.1 Untouched)",
-                "Off (Pure Stereo 2.0: Front L/R Only, Center & Sub Silent)",
-                "Time-domain Matrix 5.1 (Auto-detect stereo content; native 5.1 preserved)",
-                "Time-domain Matrix + Native 5.1 (Fast 4.0/4.1 Switching)"
+                "자동 서라운드 (동적 5.1)",
+                "전방 무대 (3.1 · 센터 + 서브우퍼)",
+                "전방 무대 (3.0 · 사운드바)",
+                "스테레오 + 서브우퍼 (2.1)",
+                "항상 서라운드 (5.1)",
+                "항상 전방 무대 (3.1)",
+                "듀얼 스테레오 복사 (전방 좌우를 후방에)",
+                "끔 (스테레오 2.0)",
+                "타임 도메인 매트릭스 (5.1)",
+                "매트릭스 + 네이티브 5.1 유지"
             };
-            if (ImGui::Combo("Stereo Upmix", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
+            if (ImGui::Combo("스테레오 업믹스", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
                 TriggerApplySettings();
             }
             if (g_upmixMode == 8)
-                ImGui::TextDisabled("No FFT/FIFO. Stereo content on a 5.1/7.1 endpoint is matrix-upmixed when discrete channels are inactive; native multichannel is preserved (-66 dB threshold, 3 s hold).");
+                ImGui::TextWrapped("FFT와 FIFO를 사용하지 않습니다. 별도 서라운드 채널이 감지되지 않으면 스테레오를 매트릭스로 확장하고, 네이티브 멀티채널은 그대로 유지합니다.");
             else if (g_upmixMode == 9)
-                ImGui::TextDisabled("Centerless 4.0/4.1 routing: native C/LFE/Surround selects native SL/SR immediately; matrix rears resume after 250 ms of discrete-channel silence. Stereo matrix requires both FL and FR active; isolated Windows speaker-test tones stay front-only.");
+                ImGui::TextWrapped("센터 없는 4.0 / 4.1 구성을 지원합니다. 원본 센터·LFE·서라운드 신호를 우선 보존하고, 250 ms 동안 신호가 없으면 스테레오 매트릭스 업믹스를 재개합니다.");
+            else if (g_upmixMode == 0)
+                ImGui::TextWrapped("입력 신호를 자동으로 판별합니다. 스테레오는 서라운드로 확장하고, 원본 5.1 채널은 유지합니다.");
 
             if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9) {
                 const char* speakerLayouts[] = {
-                    "5.1 (Center + Subwoofer)",
-                    "4.1 (No Center; Subwoofer enabled)",
-                    "4.0 (No Center / No Subwoofer)"
+                    "5.1 (센터 + 서브우퍼)",
+                    "4.1 (센터 없음 · 서브우퍼 사용)",
+                    "4.0 (센터 · 서브우퍼 없음)"
                 };
-                if (ImGui::Combo("Speaker Layout", &g_speakerLayout, speakerLayouts, IM_ARRAYSIZE(speakerLayouts))) {
+                if (ImGui::Combo("스피커 구성", &g_speakerLayout, speakerLayouts, IM_ARRAYSIZE(speakerLayouts))) {
                     TriggerApplySettings();
                 }
                 if (g_speakerLayout == 0) {
-                    ImGui::TextDisabled("5.1 Preserve: native Center, LFE and SL/SR remain in their original channels.");
+                    ImGui::TextWrapped("5.1: 원본 센터, LFE, 서라운드 채널을 각각 유지합니다.");
                 } else if (g_speakerLayout == 1) {
-                    ImGui::TextDisabled("4.1: native Center adds 50% to both FL/FR; native LFE and SL/SR remain unchanged. Stereo matrix omits synthetic Center but keeps generated LFE.");
+                    ImGui::TextWrapped("4.1: 원본 센터를 전방 좌·우로 분배합니다. LFE와 서라운드 채널은 유지합니다.");
                 } else {
-                    ImGui::TextDisabled("4.0: native Center and LFE each add 50% to both FL/FR; Center/LFE output channels are cleared. Native SL/SR remain unchanged.");
+                    ImGui::TextWrapped("4.0: 원본 센터와 LFE를 전방 좌·우로 분배하고, 센터·LFE 출력은 비웁니다.");
                 }
-                ImGui::TextDisabled("For stereo matrix upmix, Center is omitted in both 4.1 and 4.0; the LFE channel is retained only in 4.1.");
             }
 
+            const char* activeModeStr = (g_outputMode == 0) ? "DTS 5.1" : ((g_outputMode == 1) ? "돌비 디지털 (AC-3)" : "PCM 스테레오");
             ImGui::Spacing();
-            const char* activeModeStr = (g_outputMode == 0) ? "DTS 5.1" : ((g_outputMode == 1) ? "Dolby Digital (AC3)" : "PCM Stereo");
-            ImGui::TextColored(ImVec4(0.20f, 0.85f, 0.65f, 1.0f), "[Settings Active: %s | %s Latency]", activeModeStr, latencies[g_latencyPreset]);
+            ImGui::TextColored(ImVec4(0.20f, 0.85f, 0.65f, 1.0f), "현재 형식: %s  ·  %s 지연 시간", activeModeStr, latencies[g_latencyPreset]);
         }
 
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
 
-        // --- 4. Channel Gain Sliders ---
-        if (ImGui::CollapsingHeader("SPEAKER LEVEL TRIMS (-60 dB to 0 dB)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        // --- Speaker level controls ---
+        if (ImGui::CollapsingHeader("스피커별 음량 조절", ImGuiTreeNodeFlags_DefaultOpen)) {
             bool gainsChanged = false;
 
             for (size_t i = 0; i < 6; ++i) {
@@ -1353,13 +1418,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 // Mute button
                 if (g_channelMute[i]) {
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.2f, 0.2f, 1.0f));
-                    if (ImGui::Button("Muted", ImVec2(55, 0))) {
+                    if (ImGui::Button("음소거 해제", ImVec2(82, 0))) {
                         g_channelMute[i] = false;
                         gainsChanged = true;
                     }
                     ImGui::PopStyleColor();
                 } else {
-                    if (ImGui::Button("Mute", ImVec2(55, 0))) {
+                    if (ImGui::Button("음소거", ImVec2(82, 0))) {
                         g_channelMute[i] = true;
                         gainsChanged = true;
                     }
@@ -1372,7 +1437,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 if (g_channelMute[i]) {
                     int dummy = -60;
                     ImGui::BeginDisabled();
-                    ImGui::SliderInt(sliderLabel, &dummy, -60, 0, "MUTED");
+                    ImGui::SliderInt(sliderLabel, &dummy, -60, 0, "음소거");
                     ImGui::EndDisabled();
                 } else {
                     if (ImGui::SliderInt(sliderLabel, &g_gainDb[i], -60, 0, "%d dB")) {
@@ -1384,7 +1449,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             }
 
             ImGui::Spacing();
-            if (ImGui::Button("Reset All Trims to 0 dB")) {
+            if (ImGui::Button("모든 채널을 0 dB로 초기화")) {
                 for (size_t i = 0; i < 6; ++i) {
                     g_gainDb[i] = 0;
                     g_channelMute[i] = false;
