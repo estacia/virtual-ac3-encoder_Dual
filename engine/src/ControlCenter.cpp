@@ -12,7 +12,6 @@
 #include <dxgi.h>
 #include <dwmapi.h>
 #include <shellapi.h>
-#include <shobjidl.h>
 #include <tlhelp32.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>

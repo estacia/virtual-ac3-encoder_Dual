@@ -45,6 +45,6 @@ public static class Vac3ShellNotify {
     public static extern void SHChangeNotify(uint eventId, uint flags, string item1, IntPtr item2);
 }
 '@
-    Vac3ShellNotify::SHChangeNotify(0x00002000,0x0005,$taskbarDir,[IntPtr]::Zero)
+    [Vac3ShellNotify]::SHChangeNotify(0x00002000,0x0005,$taskbarDir,[IntPtr]::Zero)
 }
 Write-Host "Updated $updated pinned Control Center taskbar shortcut(s)."
