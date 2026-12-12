@@ -583,13 +583,6 @@ HICON LoadAppIcon(HINSTANCE instance, int width, int height) {
         nullptr,MAKEINTRESOURCEW(32512),IMAGE_ICON,width,height,LR_SHARED|LR_DEFAULTCOLOR));
 }
 
-void NotifyShellIconChanged() {
-    const std::wstring exePath=g_exeDir+L"\\control_center.exe";
-    const std::wstring iconPath=g_exeDir+L"\\app.ico";
-    SHChangeNotify(SHCNE_UPDATEITEM,SHCNF_PATHW,exePath.c_str(),nullptr);
-    SHChangeNotify(SHCNE_UPDATEITEM,SHCNF_PATHW,iconPath.c_str(),nullptr);
-}
-
 // System tray helpers
 void InitTrayIcon(HWND hwnd) {
     g_notifyIconData.cbSize = sizeof(NOTIFYICONDATAW);
@@ -1186,7 +1179,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             SendMessageW(g_hWnd,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(g_hAppIconBig));
         if(g_hAppIconSmall)
             SendMessageW(g_hWnd,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(g_hAppIconSmall));
-        NotifyShellIconChanged();
     }
 
     if (!CreateDeviceD3D(g_hWnd)) {
