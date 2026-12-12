@@ -1,7 +1,7 @@
 ; Virtual AC3 Encoder installer (Inno Setup 6). Per-user install, no admin required.
-; Build:  ISCC.exe /DAppVersion=1.0.17 /DSourceDir=<dist> /O. installer\virtual-ac3-encoder.iss
+; Build:  ISCC.exe /DAppVersion=1.0.18 /DSourceDir=<dist> /O. installer\virtual-ac3-encoder.iss
 #ifndef AppVersion
-  #define AppVersion "1.0.17"
+  #define AppVersion "1.0.18"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"
