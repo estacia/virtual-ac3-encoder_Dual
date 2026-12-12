@@ -85,6 +85,8 @@ int g_selectedOutDevice = 0;
 bool g_showAllRenderDevices = false;
 int g_activePage = 0; // 0=Home, 1=Monitoring, 2=Settings, 3=About
 float g_uiDpiScale = 1.0f;
+bool g_imguiRendererReady = false;
+inline float Ui(float value) { return value * g_uiDpiScale; }
 
 // Settings
 int g_outputMode = 0; // 0=DTS 5.1, 1=AC3 5.1, 2=PCM Stereo
@@ -602,7 +604,7 @@ void ShowTrayContextMenu(HWND hwnd) {
 bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int activePage) {
     ImGui::PushID(page);
     const float width=ImGui::GetContentRegionAvail().x;
-    const ImVec2 size(width,52.0f);
+    const ImVec2 size(width,Ui(52.0f));
     const bool pressed=ImGui::InvisibleButton("##navigation",size);
     const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
     const bool hovered=ImGui::IsItemHovered();
@@ -616,18 +618,28 @@ bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int active
     }
     const ImU32 iconColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(91,108,143,255);
     const ImU32 textColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(67,81,111,255);
-    DrawControlIcon(d,icon,ImVec2(a.x+27.0f,(a.y+b.y)*0.5f),22.0f,iconColor);
-    d->AddText(ImVec2(a.x+51.0f,a.y+(size.y-ImGui::GetTextLineHeight())*0.5f),textColor,label);
+    DrawControlIcon(d,icon,ImVec2(a.x+Ui(27.0f),(a.y+b.y)*0.5f),22.0f,iconColor);
+    d->AddText(ImVec2(a.x+Ui(51.0f),a.y+(size.y-ImGui::GetTextLineHeight())*0.5f),textColor,label);
     ImGui::PopID();
     return pressed;
 }
+
+void SetupKoreanFont(ImGuiIO& io, float pixelSize);
 
 void ApplyUiDpiScale(float newScale) {
     newScale=std::clamp(newScale,0.75f,3.0f);
     if(std::fabs(newScale-g_uiDpiScale)<0.01f) return;
     if(ImGui::GetCurrentContext()) {
         ImGui::GetStyle().ScaleAllSizes(newScale/g_uiDpiScale);
-        ImGui::GetIO().FontGlobalScale=newScale;
+        if(g_imguiRendererReady) {
+            ImGui_ImplDX11_InvalidateDeviceObjects();
+            ImGuiIO& io=ImGui::GetIO();
+            io.Fonts->Clear();
+            SetupKoreanFont(io,15.0f*newScale);
+            io.Fonts->Build();
+            ImGui_ImplDX11_CreateDeviceObjects();
+            io.FontGlobalScale=1.0f;
+        }
     }
     g_uiDpiScale=newScale;
 }
@@ -687,7 +699,7 @@ void CleanupDeviceD3D() {
 enum class ControlIcon { Brand, Pulse, Devices, Surround, Speakers, Tuning, Home, Info };
 
 void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, ImU32 color) {
-    const float s = size / 24.0f, t = std::max(1.5f, 2.0f * s);
+    const float s = Ui(size) / 24.0f, t = std::max(Ui(1.5f), 2.0f * s);
     auto line = [&](float x1,float y1,float x2,float y2,float w=0.0f) {
         draw->AddLine(ImVec2(c.x+x1*s,c.y+y1*s),ImVec2(c.x+x2*s,c.y+y2*s),color,w>0?w:t);
     };
@@ -731,30 +743,31 @@ void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, I
     }
 }
 void DrawIconTile(ImDrawList* draw, ControlIcon icon, ImVec2 p, float tile=34.0f) {
-    draw->AddRectFilled(p,ImVec2(p.x+tile,p.y+tile),IM_COL32(235,241,255,255),10);
-    DrawControlIcon(draw,icon,ImVec2(p.x+tile*.5f,p.y+tile*.5f),tile*.57f,IM_COL32(57,94,235,255));
+    const float px=Ui(tile);
+    draw->AddRectFilled(p,ImVec2(p.x+px,p.y+px),IM_COL32(235,241,255,255),Ui(10));
+    DrawControlIcon(draw,icon,ImVec2(p.x+px*.5f,p.y+px*.5f),tile*.57f,IM_COL32(57,94,235,255));
 }
 void DrawSoftCardShadow(float height,float rounding=16.0f) {
     ImVec2 p=ImGui::GetCursorScreenPos();float w=ImGui::GetContentRegionAvail().x;
-    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x+1,p.y+5),ImVec2(p.x+w-1,p.y+height+5),
-                                               IM_COL32(72,88,125,18),rounding);
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x+Ui(1),p.y+Ui(5)),
+        ImVec2(p.x+w-Ui(1),p.y+Ui(height)+Ui(5)),IM_COL32(72,88,125,18),Ui(rounding));
 }
 void DrawStatusPill(const char* label,ImVec4 tint) {
     ImVec2 text=ImGui::CalcTextSize(label),p=ImGui::GetCursorScreenPos();
-    float h=ImGui::GetTextLineHeight()+10,w=text.x+28;
+    float h=ImGui::GetTextLineHeight()+Ui(10),w=text.x+Ui(28);
     ImDrawList* d=ImGui::GetWindowDrawList();ImU32 fg=ImGui::ColorConvertFloat4ToU32(tint);
     ImVec4 bg(tint.x,tint.y,tint.z,.12f);
     d->AddRectFilled(p,ImVec2(p.x+w,p.y+h),ImGui::ColorConvertFloat4ToU32(bg),h*.5f);
-    d->AddCircleFilled(ImVec2(p.x+11,p.y+h*.5f),3.2f,fg,12);
-    d->AddText(ImVec2(p.x+20,p.y+5),fg,label);ImGui::Dummy(ImVec2(w,h));
+    d->AddCircleFilled(ImVec2(p.x+Ui(11),p.y+h*.5f),Ui(3.2f),fg,12);
+    d->AddText(ImVec2(p.x+Ui(20),p.y+Ui(5)),fg,label);ImGui::Dummy(ImVec2(w,h));
 }
 bool DrawSectionCollapsingHeader(ControlIcon icon,const char* label,ImGuiTreeNodeFlags flags=0) {
     ImVec2 p=ImGui::GetCursorScreenPos();
     DrawIconTile(ImGui::GetWindowDrawList(),icon,p,32);
-    ImGui::SetCursorScreenPos(ImVec2(p.x+42,p.y+1));
+    ImGui::SetCursorScreenPos(ImVec2(p.x+Ui(42),p.y+Ui(1)));
     bool open=ImGui::CollapsingHeader(label,flags);
     ImVec2 after=ImGui::GetCursorScreenPos();
-    ImGui::SetCursorScreenPos(ImVec2(p.x,after.y+7));
+    ImGui::SetCursorScreenPos(ImVec2(p.x,after.y+Ui(7)));
     return open;
 }
 
@@ -789,7 +802,7 @@ void SetupModernAudioStyle() {
     c[ImGuiCol_PlotHistogram]=ImVec4(.35f,.39f,.91f,1);
 }
 
-void SetupKoreanFont(ImGuiIO& io) {
+void SetupKoreanFont(ImGuiIO& io, float pixelSize) {
     std::array<wchar_t, MAX_PATH> windowsDir{};
     const UINT length = GetWindowsDirectoryW(windowsDir.data(), static_cast<UINT>(windowsDir.size()));
     if (length > 0 && length < static_cast<UINT>(windowsDir.size())) {
@@ -805,7 +818,7 @@ void SetupKoreanFont(ImGuiIO& io) {
             config.OversampleV = 1;
             config.PixelSnapH = true;
             if (ImFont* koreanFont = io.Fonts->AddFontFromFileTTF(
-                    ToAnsi(fontPath).c_str(), 15.0f, &config, io.Fonts->GetGlyphRangesKorean())) {
+                    ToAnsi(fontPath).c_str(), pixelSize, &config, io.Fonts->GetGlyphRangesKorean())) {
                 io.FontDefault = koreanFont;
                 return;
             }
@@ -813,7 +826,11 @@ void SetupKoreanFont(ImGuiIO& io) {
     }
 
     // Keep the interface usable if the system font is missing.
-    io.FontDefault = io.Fonts->AddFontDefault();
+    ImFontConfig fallback{};
+    fallback.SizePixels=pixelSize;
+    fallback.OversampleH=1;
+    fallback.OversampleV=1;
+    io.FontDefault = io.Fonts->AddFontDefault(&fallback);
 }
 
 // 6-channel VU meters renderer (100% static mathematical layout, zero jitter)
@@ -822,12 +839,12 @@ void SetupKoreanFont(ImGuiIO& io) {
 // VSync can present at the display refresh rate without re-reading shared memory each frame.
 void DrawSpeakerVUMeters(bool isRunning) {
     ImGui::TextColored(ImVec4(.25f,.31f,.43f,1),"실시간 6채널 레벨");
-    constexpr float colSpacing=14.0f;
+    const float colSpacing=Ui(14.0f);
     const ImVec2 avail=ImGui::GetContentRegionAvail();
-    const float totalWidth=std::max(320.0f,avail.x);
+    const float totalWidth=std::max(Ui(320.0f),avail.x);
     const float colWidth=(totalWidth-5.0f*colSpacing)/6.0f;
-    const float barWidth=std::clamp(colWidth*.42f,24.0f,58.0f);
-    const float meterHeight=std::clamp(avail.y-ImGui::GetTextLineHeight()*2.0f-44.0f,112.0f,236.0f);
+    const float barWidth=std::clamp(colWidth*.42f,Ui(24.0f),Ui(58.0f));
+    const float meterHeight=std::clamp(avail.y-ImGui::GetTextLineHeight()*2.0f-Ui(44.0f),Ui(112.0f),Ui(236.0f));
 
     static std::array<float,6> raw{};
     static std::array<float,6> levelDb{{-60,-60,-60,-60,-60,-60}};
@@ -875,9 +892,9 @@ void DrawSpeakerVUMeters(bool isRunning) {
     ImDrawList* d=ImGui::GetWindowDrawList();
     ImVec2 p=ImGui::GetCursorScreenPos();
     const float headerH=ImGui::GetTextLineHeight();
-    const float top=p.y+headerH+12.0f;
+    const float top=p.y+headerH+Ui(12.0f);
     const float bottom=top+meterHeight;
-    const float textY=bottom+10.0f;
+    const float textY=bottom+Ui(10.0f);
     for(size_t i=0;i<6;++i) {
         const float x=p.x+static_cast<float>(i)*(colWidth+colSpacing);
         const float norm=std::clamp((levelDb[i]+60.0f)/60.0f,0.0f,1.0f);
@@ -886,11 +903,11 @@ void DrawSpeakerVUMeters(bool isRunning) {
         const char* name=kChannelNames[i];
         const ImVec2 nameSize=ImGui::CalcTextSize(name);
         d->AddText(ImVec2(x+(colWidth-nameSize.x)*.5f,p.y),IM_COL32(83,98,126,255),name);
-        d->AddRectFilled(lo,hi,IM_COL32(235,240,248,255),7.0f);
-        d->AddRect(lo,hi,IM_COL32(219,226,238,255),7.0f);
+        d->AddRectFilled(lo,hi,IM_COL32(235,240,248,255),Ui(7.0f));
+        d->AddRect(lo,hi,IM_COL32(219,226,238,255),Ui(7.0f));
         if(norm>.01f) {
             const float h=norm*(meterHeight-3.0f);
-            const ImVec2 f0(bx+2.0f,hi.y-h),f1(hi.x-2.0f,hi.y-2.0f);
+            const ImVec2 f0(bx+Ui(2.0f),hi.y-h),f1(hi.x-Ui(2.0f),hi.y-Ui(2.0f));
             ImU32 c0=IM_COL32(54,137,250,255),c1=IM_COL32(80,71,232,255);
             if(levelDb[i]>-3.0f) {
                 c0=IM_COL32(231,78,91,255);c1=IM_COL32(208,65,93,255);
@@ -902,7 +919,7 @@ void DrawSpeakerVUMeters(bool isRunning) {
         const float hold=std::clamp((holdDb[i]+60.0f)/60.0f,0.0f,1.0f);
         if(hold>.02f) {
             const float y=hi.y-hold*meterHeight;
-            d->AddLine(ImVec2(bx+1.0f,y),ImVec2(hi.x-1.0f,y),IM_COL32(48,67,128,225),2.0f);
+            d->AddLine(ImVec2(bx+Ui(1.0f),y),ImVec2(hi.x-Ui(1.0f),y),IM_COL32(48,67,128,225),Ui(2.0f));
         }
         char label[20];
         ImU32 tc=IM_COL32(59,71,94,255);
@@ -916,7 +933,7 @@ void DrawSpeakerVUMeters(bool isRunning) {
         const ImVec2 ls=ImGui::CalcTextSize(label);
         d->AddText(ImVec2(x+(colWidth-ls.x)*.5f,textY),tc,label);
     }
-    ImGui::Dummy(ImVec2(totalWidth,(textY+headerH+8.0f)-p.y));
+    ImGui::Dummy(ImVec2(totalWidth,(textY+headerH+Ui(8.0f))-p.y));
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1101,11 +1118,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
     io.IniFilename = nullptr; // Don't create imgui.ini
 
     SetupModernAudioStyle();
-    SetupKoreanFont(io);
+    SetupKoreanFont(io,15.0f*g_uiDpiScale);
     ImGui::GetStyle().ScaleAllSizes(g_uiDpiScale);
-    io.FontGlobalScale=g_uiDpiScale;
+    io.FontGlobalScale=1.0f;
     ImGui_ImplWin32_Init(g_hWnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
+    g_imguiRendererReady=true;
 
     // Open telemetry shared memory
     g_meterMem.OpenConsumer();
@@ -1171,17 +1189,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                      ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|
                      ImGuiWindowFlags_NoBringToFrontOnFocus|ImGuiWindowFlags_NoScrollbar);
 
-        ImGui::BeginChild("NavigationSidebar",ImVec2(202.0f,0.0f),true,
+        ImGui::BeginChild("NavigationSidebar",ImVec2(Ui(202.0f),0.0f),true,
                           ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
-        ImGui::SetCursorPosY(18.0f);
+        ImGui::SetCursorPosY(Ui(18.0f));
         const ImVec2 brandPos=ImGui::GetCursorScreenPos();
         ImDrawList* sidebarDraw=ImGui::GetWindowDrawList();
-        sidebarDraw->AddRectFilled(brandPos,ImVec2(brandPos.x+78.0f,brandPos.y+78.0f),
-                                   IM_COL32(237,242,255,255),22.0f);
+        sidebarDraw->AddRectFilled(brandPos,ImVec2(brandPos.x+Ui(78.0f),brandPos.y+Ui(78.0f)),
+                                   IM_COL32(237,242,255,255),Ui(22.0f));
         DrawControlIcon(sidebarDraw,ControlIcon::Brand,
-                        ImVec2(brandPos.x+39.0f,brandPos.y+39.0f),52.0f,
+                        ImVec2(brandPos.x+Ui(39.0f),brandPos.y+Ui(39.0f)),52.0f,
                         IM_COL32(57,91,238,255));
-        ImGui::Dummy(ImVec2(78.0f,86.0f));
+        ImGui::Dummy(ImVec2(Ui(78.0f),Ui(86.0f)));
         ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
         ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
         ImGui::TextDisabled("v%s",VAC3_VERSION);
@@ -1196,14 +1214,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         if(DrawSidebarButton("About",ControlIcon::Info,3,g_activePage))g_activePage=3;
 
         const float sidebarRemaining=ImGui::GetContentRegionAvail().y;
-        if(sidebarRemaining>116.0f)ImGui::SetCursorPosY(ImGui::GetCursorPosY()+sidebarRemaining-108.0f);
+        if(sidebarRemaining>Ui(116.0f))ImGui::SetCursorPosY(ImGui::GetCursorPosY()+sidebarRemaining-Ui(108.0f));
         ImGui::Separator();
         DrawStatusPill(isRunning?"Running":"Paused",
             isRunning?ImVec4(.16f,.66f,.43f,1.0f):ImVec4(.51f,.56f,.65f,1.0f));
         ImGui::TextDisabled("Dolby Control Center");
         ImGui::EndChild();
 
-        ImGui::SameLine(0.0f,12.0f);
+        ImGui::SameLine(0.0f,Ui(12.0f));
         ImGui::BeginChild("PageWorkspace",ImVec2(0.0f,0.0f),false,
                           ImGuiWindowFlags_AlwaysVerticalScrollbar);
         ImGui::TextDisabled(g_activePage==0?"DASHBOARD  /  HOME":
@@ -1216,14 +1234,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             const float gap=ImGui::GetStyle().ItemSpacing.x;
             const float heroW=(availW-gap)*0.35f;
             DrawSoftCardShadow(248.0f);
-            ImGui::BeginChild("HomeHeroCard",ImVec2(heroW,248.0f),true);
+            ImGui::BeginChild("HomeHeroCard",ImVec2(heroW,Ui(248.0f)),true);
             const ImVec2 heroPos=ImGui::GetCursorScreenPos();
             ImDrawList* d=ImGui::GetWindowDrawList();
-            d->AddRectFilled(heroPos,ImVec2(heroPos.x+78.0f,heroPos.y+78.0f),
-                             IM_COL32(239,243,255,255),22.0f);
-            DrawControlIcon(d,ControlIcon::Brand,ImVec2(heroPos.x+39.0f,heroPos.y+39.0f),
+            d->AddRectFilled(heroPos,ImVec2(heroPos.x+Ui(78.0f),heroPos.y+Ui(78.0f)),
+                             IM_COL32(239,243,255,255),Ui(22.0f));
+            DrawControlIcon(d,ControlIcon::Brand,ImVec2(heroPos.x+Ui(39.0f),heroPos.y+Ui(39.0f)),
                             54.0f,IM_COL32(55,91,239,255));
-            ImGui::Dummy(ImVec2(78.0f,88.0f));
+            ImGui::Dummy(ImVec2(Ui(78.0f),Ui(88.0f)));
             ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
             ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
             ImGui::TextDisabled("Dolby Control Center");
@@ -1238,14 +1256,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::SameLine(0.0f,gap);
 
             DrawSoftCardShadow(248.0f);
-            ImGui::BeginChild("HomeMeterCard",ImVec2(0.0f,248.0f),true);
+            ImGui::BeginChild("HomeMeterCard",ImVec2(0.0f,Ui(248.0f)),true);
             DrawSpeakerVUMeters(isRunning);
             ImGui::EndChild();
 
             ImGui::Spacing();
             const float halfW=(ImGui::GetContentRegionAvail().x-gap)*0.5f;
             DrawSoftCardShadow(168.0f);
-            ImGui::BeginChild("HomeChannelCard",ImVec2(halfW,168.0f),true);
+            ImGui::BeginChild("HomeChannelCard",ImVec2(halfW,Ui(168.0f)),true);
             DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Surround,ImGui::GetCursorScreenPos(),32.0f);
             ImGui::SameLine(0.0f,10.0f);
             ImGui::Text("Channel Mode");
@@ -1260,7 +1278,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::SameLine(0.0f,gap);
 
             DrawSoftCardShadow(168.0f);
-            ImGui::BeginChild("HomeStatusCard",ImVec2(0.0f,168.0f),true);
+            ImGui::BeginChild("HomeStatusCard",ImVec2(0.0f,Ui(168.0f)),true);
             DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Pulse,ImGui::GetCursorScreenPos(),32.0f);
             ImGui::SameLine(0.0f,10.0f);
             ImGui::Text("Encoding Status");
@@ -1278,7 +1296,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::Spacing();
             const float outputW=(ImGui::GetContentRegionAvail().x-gap)*0.58f;
             DrawSoftCardShadow(154.0f);
-            ImGui::BeginChild("HomeOutputCard",ImVec2(outputW,154.0f),true);
+            ImGui::BeginChild("HomeOutputCard",ImVec2(outputW,Ui(154.0f)),true);
             DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Devices,ImGui::GetCursorScreenPos(),32.0f);
             ImGui::SameLine(0.0f,10.0f);
             ImGui::Text("Output Device");
@@ -1293,25 +1311,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::SameLine(0.0f,gap);
 
             DrawSoftCardShadow(154.0f);
-            ImGui::BeginChild("HomeActionsCard",ImVec2(0.0f,154.0f),true);
+            ImGui::BeginChild("HomeActionsCard",ImVec2(0.0f,Ui(154.0f)),true);
             DrawIconTile(ImGui::GetWindowDrawList(),ControlIcon::Tuning,ImGui::GetCursorScreenPos(),32.0f);
             ImGui::SameLine(0.0f,10.0f);
             ImGui::Text("Quick Actions");
             ImGui::Spacing();
             if(isRunning) {
-                if(ImGui::Button("Stop output",ImVec2(132.0f,42.0f))) {
+                if(ImGui::Button("Stop output",ImVec2(Ui(132.0f),Ui(42.0f)))) {
                     g_engineEnabled=false;
                     StopEngine();
                 }
             } else {
-                if(ImGui::Button("Start encoding",ImVec2(132.0f,42.0f))) {
+                if(ImGui::Button("Start encoding",ImVec2(Ui(132.0f),Ui(42.0f)))) {
                     g_engineEnabled=true;
                     SaveConfiguration();
                     StartEngine();
                 }
             }
             ImGui::SameLine();
-            if(ImGui::Button("Restart engine",ImVec2(132.0f,42.0f))) {
+            if(ImGui::Button("Restart engine",ImVec2(Ui(132.0f),Ui(42.0f)))) {
                 g_engineEnabled=true;
                 StartEngine();
             }
@@ -1320,7 +1338,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::Text("Live Audio Monitoring");
             ImGui::TextDisabled("Six-channel peak levels · 60 updates per second");
             DrawSoftCardShadow(340.0f);
-            ImGui::BeginChild("MonitorMeterCard",ImVec2(0.0f,340.0f),true);
+            ImGui::BeginChild("MonitorMeterCard",ImVec2(0.0f,Ui(340.0f)),true);
             DrawSpeakerVUMeters(isRunning);
             ImGui::EndChild();
             ImGui::Spacing();
@@ -1657,14 +1675,14 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
 
 
         } else {
-            ImGui::BeginChild("AboutHeroCard",ImVec2(0.0f,260.0f),true);
+            ImGui::BeginChild("AboutHeroCard",ImVec2(0.0f,Ui(260.0f)),true);
             const ImVec2 aboutPos=ImGui::GetCursorScreenPos();
             ImDrawList* d=ImGui::GetWindowDrawList();
-            d->AddRectFilled(aboutPos,ImVec2(aboutPos.x+92.0f,aboutPos.y+92.0f),
-                             IM_COL32(239,243,255,255),24.0f);
-            DrawControlIcon(d,ControlIcon::Brand,ImVec2(aboutPos.x+46.0f,aboutPos.y+46.0f),
+            d->AddRectFilled(aboutPos,ImVec2(aboutPos.x+Ui(92.0f),aboutPos.y+Ui(92.0f)),
+                             IM_COL32(239,243,255,255),Ui(24.0f));
+            DrawControlIcon(d,ControlIcon::Brand,ImVec2(aboutPos.x+Ui(46.0f),aboutPos.y+Ui(46.0f)),
                             64.0f,IM_COL32(55,91,239,255));
-            ImGui::Dummy(ImVec2(92.0f,102.0f));
+            ImGui::Dummy(ImVec2(Ui(92.0f),Ui(102.0f)));
             ImGui::Text("Virtual AC-3 Encoder Dual");
             ImGui::TextDisabled("Dolby Control Center  ·  Version %s",VAC3_VERSION);
             ImGui::Separator();
