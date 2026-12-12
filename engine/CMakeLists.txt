@@ -109,7 +109,7 @@ if(MSVC)
 endif()
 # Version string (override from CI: -DVAC3_VERSION=0.1.0). Use a generated header so the
 # quoting survives the VS generator (embedded-quote compile defs don't).
-set(VAC3_VERSION "1.0.17" CACHE STRING "Engine version string")
+set(VAC3_VERSION "1.0.18" CACHE STRING "Engine version string")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.h.in"
                "${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h" @ONLY)
 target_include_directories(engine PRIVATE
