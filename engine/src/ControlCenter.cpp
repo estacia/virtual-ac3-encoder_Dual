@@ -83,6 +83,8 @@ std::vector<AudioDevice> g_renderDevices;
 int g_selectedInDevice = 0;
 int g_selectedOutDevice = 0;
 bool g_showAllRenderDevices = false;
+int g_activePage = 0; // 0=Home, 1=Monitoring, 2=Settings, 3=About
+float g_uiDpiScale = 1.0f;
 
 // Settings
 int g_outputMode = 0; // 0=DTS 5.1, 1=AC3 5.1, 2=PCM Stereo
@@ -597,6 +599,39 @@ void ShowTrayContextMenu(HWND hwnd) {
     DestroyMenu(hMenu);
 }
 
+bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int activePage) {
+    ImGui::PushID(page);
+    const float width=ImGui::GetContentRegionAvail().x;
+    const ImVec2 size(width,52.0f);
+    const bool pressed=ImGui::InvisibleButton("##navigation",size);
+    const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+    const bool hovered=ImGui::IsItemHovered();
+    ImDrawList* d=ImGui::GetWindowDrawList();
+    if(page==activePage) {
+        d->AddRectFilledMultiColor(a,b,IM_COL32(55,137,255,255),IM_COL32(58,83,244,255),
+                                   IM_COL32(58,83,244,255),IM_COL32(55,137,255,255));
+        d->AddRect(a,b,IM_COL32(255,255,255,90),13.0f,0,1.0f);
+    } else if(hovered) {
+        d->AddRectFilled(a,b,IM_COL32(230,237,251,255),13.0f);
+    }
+    const ImU32 iconColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(91,108,143,255);
+    const ImU32 textColor=page==activePage?IM_COL32(255,255,255,255):IM_COL32(67,81,111,255);
+    DrawControlIcon(d,icon,ImVec2(a.x+27.0f,(a.y+b.y)*0.5f),22.0f,iconColor);
+    d->AddText(ImVec2(a.x+51.0f,a.y+(size.y-ImGui::GetTextLineHeight())*0.5f),textColor,label);
+    ImGui::PopID();
+    return pressed;
+}
+
+void ApplyUiDpiScale(float newScale) {
+    newScale=std::clamp(newScale,0.75f,3.0f);
+    if(std::fabs(newScale-g_uiDpiScale)<0.01f) return;
+    if(ImGui::GetCurrentContext()) {
+        ImGui::GetStyle().ScaleAllSizes(newScale/g_uiDpiScale);
+        ImGui::GetIO().FontGlobalScale=newScale;
+    }
+    g_uiDpiScale=newScale;
+}
+
 // DirectX 11 helpers
 bool CreateDeviceD3D(HWND hWnd) {
     DXGI_SWAP_CHAIN_DESC sd;
@@ -649,7 +684,7 @@ void CleanupDeviceD3D() {
 
 // Light Neumorphic UI system and custom vector icon set.
 // Icons are drawn by ImDrawList: no external fonts, downloaded assets, or per-frame textures.
-enum class ControlIcon { Brand, Pulse, Devices, Surround, Speakers, Tuning };
+enum class ControlIcon { Brand, Pulse, Devices, Surround, Speakers, Tuning, Home, Info };
 
 void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, ImU32 color) {
     const float s = size / 24.0f, t = std::max(1.5f, 2.0f * s);
@@ -685,6 +720,14 @@ void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, I
         draw->AddCircleFilled(ImVec2(c.x-3*s,c.y-7*s),2.7f*s,color,16);
         draw->AddCircleFilled(ImVec2(c.x+5*s,c.y),2.7f*s,color,16);
         draw->AddCircleFilled(ImVec2(c.x-1*s,c.y+7*s),2.7f*s,color,16);break;
+    case ControlIcon::Home:
+        draw->AddTriangleFilled(ImVec2(c.x-11*s,c.y-1*s),ImVec2(c.x,c.y-11*s),ImVec2(c.x+11*s,c.y-1*s),color);
+        draw->AddRectFilled(ImVec2(c.x-8*s,c.y-1*s),ImVec2(c.x+8*s,c.y+10*s),color,2.0f*s);
+        draw->AddRectFilled(ImVec2(c.x-2*s,c.y+3*s),ImVec2(c.x+2*s,c.y+10*s),IM_COL32(245,248,255,255),1.0f*s);
+        break;
+    case ControlIcon::Info:
+        draw->AddCircle(ImVec2(c.x,c.y),10*s,color,24,t);
+        dot(0,-5,1.4f);line(0,-1,0,6,t*1.25f);break;
     }
 }
 void DrawIconTile(ImDrawList* draw, ControlIcon icon, ImVec2 p, float tile=34.0f) {
