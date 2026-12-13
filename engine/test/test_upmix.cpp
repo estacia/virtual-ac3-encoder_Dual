@@ -1680,3 +1680,148 @@ TEST_CASE("Adaptive Matrix + Native 5.1: synthetic Center and LFE obey 4.1/4.0 l
   CHECK(layout40[4] > 0.01);
   CHECK(layout40[5] > 0.01);
 }
+
+
+TEST_CASE("DSU-style multiband upmixer: stereo expansion, native bypass and centerless layouts")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> stereo = EncodeTimeDomainNative51Rms(
+      false, false, SpdifEncoder::Upmix::DsuNative51, 1.0f, &status);
+  REQUIRE(stereo.size() >= 6);
+  CHECK(stereo[0] > 0.02);
+  CHECK(stereo[1] > 0.02);
+  CHECK(stereo[4] > 0.01);
+  CHECK(stereo[5] > 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::DsuSurroundStereo);
+
+  const std::vector<double> stereoIn51 = EncodeTimeDomainNative51Rms(
+      true, false, SpdifEncoder::Upmix::DsuNative51, 1.0f, &status);
+  REQUIRE(stereoIn51.size() >= 6);
+  CHECK(stereoIn51[4] > 0.01);
+  CHECK(stereoIn51[5] > 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::DsuSurroundDynamicStereo);
+
+  const std::vector<double> nativeBaseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  const std::vector<double> native =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::DsuNative51,
+                                  1.0f, &status);
+  REQUIRE(nativeBaseline.size() >= 6);
+  REQUIRE(native.size() >= 6);
+  for (int ch = 0; ch < 6; ++ch)
+    CHECK(std::fabs(native[static_cast<size_t>(ch)] -
+                    nativeBaseline[static_cast<size_t>(ch)]) < 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::DsuSurroundNativeBypass);
+
+  const std::vector<double> layout41 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::DsuNative51, 1.0f, nullptr, false, true);
+  REQUIRE(layout41.size() >= 6);
+  CHECK(layout41[2] < 0.005);
+  CHECK(layout41[3] > 0.02);
+  CHECK(layout41[4] > 0.02);
+  CHECK(layout41[5] > 0.02);
+
+  const std::vector<double> layout40 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::DsuNative51, 1.0f, nullptr, true, false);
+  REQUIRE(layout40.size() >= 6);
+  CHECK(layout40[2] < 0.005);
+  CHECK(layout40[3] < 0.005);
+  CHECK(layout40[4] > 0.02);
+  CHECK(layout40[5] > 0.02);
+}
+
+TEST_CASE("Auro-Matic-style upmixer: preserves fronts and adds adaptive early-reflection ambience")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> stereo = EncodeTimeDomainNative51Rms(
+      false, false, SpdifEncoder::Upmix::AuroMaticNative51, 1.0f, &status);
+  REQUIRE(stereo.size() >= 6);
+  CHECK(stereo[0] > 0.02);
+  CHECK(stereo[1] > 0.02);
+  CHECK(stereo[4] > 0.005);
+  CHECK(stereo[5] > 0.005);
+  CHECK(status == SpdifEncoder::FilterStatus::AuroMaticStereo);
+
+  const std::vector<double> stereoIn51 = EncodeTimeDomainNative51Rms(
+      true, false, SpdifEncoder::Upmix::AuroMaticNative51, 1.0f, &status);
+  REQUIRE(stereoIn51.size() >= 6);
+  CHECK(stereoIn51[4] > 0.005);
+  CHECK(stereoIn51[5] > 0.005);
+  CHECK(status == SpdifEncoder::FilterStatus::AuroMaticDynamicStereo);
+
+  const std::vector<double> nativeBaseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  const std::vector<double> native =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::AuroMaticNative51,
+                                  1.0f, &status);
+  REQUIRE(nativeBaseline.size() >= 6);
+  REQUIRE(native.size() >= 6);
+  for (int ch = 0; ch < 6; ++ch)
+    CHECK(std::fabs(native[static_cast<size_t>(ch)] -
+                    nativeBaseline[static_cast<size_t>(ch)]) < 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::AuroMaticNativeBypass);
+
+  const std::vector<double> layout41 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::AuroMaticNative51, 1.0f, nullptr, false, true);
+  REQUIRE(layout41.size() >= 6);
+  CHECK(layout41[2] < 0.005);
+  CHECK(layout41[3] > 0.02);
+  CHECK(layout41[4] > 0.02);
+  CHECK(layout41[5] > 0.02);
+
+  const std::vector<double> layout40 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::AuroMaticNative51, 1.0f, nullptr, true, false);
+  REQUIRE(layout40.size() >= 6);
+  CHECK(layout40[2] < 0.005);
+  CHECK(layout40[3] < 0.005);
+  CHECK(layout40[4] > 0.02);
+  CHECK(layout40[5] > 0.02);
+}
+
+TEST_CASE("Pro Logic II-style upmixer: directional steering, delayed surrounds and native bypass")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> stereo = EncodeTimeDomainNative51Rms(
+      false, false, SpdifEncoder::Upmix::ProLogic2Native51, 1.0f, &status);
+  REQUIRE(stereo.size() >= 6);
+  CHECK(stereo[0] > 0.02);
+  CHECK(stereo[1] > 0.02);
+  CHECK(stereo[4] > 0.005);
+  CHECK(stereo[5] > 0.005);
+  CHECK(status == SpdifEncoder::FilterStatus::ProLogic2Stereo);
+
+  const std::vector<double> stereoIn51 = EncodeTimeDomainNative51Rms(
+      true, false, SpdifEncoder::Upmix::ProLogic2Native51, 1.0f, &status);
+  REQUIRE(stereoIn51.size() >= 6);
+  CHECK(stereoIn51[4] > 0.005);
+  CHECK(stereoIn51[5] > 0.005);
+  CHECK(status == SpdifEncoder::FilterStatus::ProLogic2DynamicStereo);
+
+  const std::vector<double> nativeBaseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  const std::vector<double> native =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::ProLogic2Native51,
+                                  1.0f, &status);
+  REQUIRE(nativeBaseline.size() >= 6);
+  REQUIRE(native.size() >= 6);
+  for (int ch = 0; ch < 6; ++ch)
+    CHECK(std::fabs(native[static_cast<size_t>(ch)] -
+                    nativeBaseline[static_cast<size_t>(ch)]) < 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::ProLogic2NativeBypass);
+
+  const std::vector<double> layout41 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::ProLogic2Native51, 1.0f, nullptr, false, true);
+  REQUIRE(layout41.size() >= 6);
+  CHECK(layout41[2] < 0.005);
+  CHECK(layout41[3] > 0.02);
+  CHECK(layout41[4] > 0.02);
+  CHECK(layout41[5] > 0.02);
+
+  const std::vector<double> layout40 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::ProLogic2Native51, 1.0f, nullptr, true, false);
+  REQUIRE(layout40.size() >= 6);
+  CHECK(layout40[2] < 0.005);
+  CHECK(layout40[3] < 0.005);
+  CHECK(layout40[4] > 0.02);
+  CHECK(layout40[5] > 0.02);
+}
