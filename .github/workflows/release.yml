@@ -130,7 +130,9 @@ jobs:
           $exe = "installer/Output/virtual-ac3-encoder-setup-$ver.exe"
           $notes = @"
           **Dolby Control Center** — Real-time multichannel & stereo PCM -> **DTS 5.1** / **Dolby Digital (AC-3) 5.1** / **PCM 2.0** -> IEC 61937 / S-PDIF (Toslink) processor for Windows.
-          A software ``Dolby Digital Live`` & ``DTS Connect`` replacement with a DirectX 11 Control Center, 6-channel VU meters, Dynamic Surround 5.1, Always Surround 5.1, Time-domain Matrix, and Dual Stereo Copy. Optional 4.0 speaker layout is available in Dynamic Surround, Always Surround, Dual Stereo Copy, and Time-domain Matrix + Native 5.1 Untouched: native Center/LFE are folded into Front L/R, while stereo upmix omits synthetic Center/LFE and keeps the four real speaker channels. SL/SR remain discrete. Live diagnostics report capture drops, output underruns, WASAPI errors, queue depth, processing time, FFT state, Time-domain Matrix activity, and 4.0 routing.
+          A software ``Dolby Digital Live`` & ``DTS Connect`` replacement with a DirectX 11 Control Center, 6-channel VU meters, Dynamic Surround 5.1, Always Surround 5.1, Time-domain Matrix, FFmpeg Surround, and Adaptive Matrix modes.
+          Adds three separate reference-inspired stereo upmix modes: DSU-style nine-band adaptive steering (``dsu_native51``), Auro-Matic-style adaptive early-reflection ambience (``auro_matic_native51``), and Pro Logic II-style directional matrix steering (``prologic2_native51``). These are original DSP implementations based on public design principles, not official Dolby/Auro decoders or exact reproductions of proprietary internal algorithms.
+          All three modes preserve detected native 5.1 content and support the shared 5.1/4.1/4.0 speaker-layout routing. The Auro-Matic-style mode targets horizontal 5.1 only; this build does not carry Auro height channels.
 
           ## Downloads
           - **virtual-ac3-encoder-setup-$ver.exe** - **Dolby Control Center** installer (per-user, no admin); auto-starts minimized to tray at logon.
