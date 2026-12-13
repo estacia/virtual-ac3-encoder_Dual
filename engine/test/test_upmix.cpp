@@ -1825,3 +1825,32 @@ TEST_CASE("Pro Logic II-style upmixer: directional steering, delayed surrounds a
   CHECK(layout40[4] > 0.02);
   CHECK(layout40[5] > 0.02);
 }
+
+
+TEST_CASE("DSU, Auro-Matic and Pro Logic II synthetic channels obey 4.1 and 4.0 layouts")
+{
+  const std::array<SpdifEncoder::Upmix, 3> modes{{
+      SpdifEncoder::Upmix::DsuNative51,
+      SpdifEncoder::Upmix::AuroMaticNative51,
+      SpdifEncoder::Upmix::ProLogic2Native51
+  }};
+
+  for (const auto mode : modes)
+  {
+    const std::vector<double> layout41 =
+        EncodeStereoBassUpmixRms(mode, nullptr, false);
+    REQUIRE(layout41.size() >= 6);
+    CHECK(layout41[2] < 0.005);
+    CHECK(layout41[3] > 0.01);
+    CHECK(layout41[4] > 0.005);
+    CHECK(layout41[5] > 0.005);
+
+    const std::vector<double> layout40 =
+        EncodeStereoBassUpmixRms(mode, nullptr, true);
+    REQUIRE(layout40.size() >= 6);
+    CHECK(layout40[2] < 0.005);
+    CHECK(layout40[3] < 0.005);
+    CHECK(layout40[4] > 0.005);
+    CHECK(layout40[5] > 0.005);
+  }
+}
