@@ -162,8 +162,7 @@ jobs:
           FFmpeg 9.1 (LGPL) DLLs are bundled; see NOTICE.md for third-party attributions.
           "@
           # The repository already had a historical v1.0.0 release dated November.
-          # Recreate the release entry so Project 5.1 receives today's published_at
-          # and appears as a current release instead of inheriting the historical date.
+          # Recreate the release entry so Project 5.1 gets a current publish date.
           $tagRefGet = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag"
           $tagRefUpdate = "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$tag"
           gh api "$tagRefGet" *> $null
@@ -178,13 +177,3 @@ jobs:
 
           gh release create $tag --title "Project 5.1 v$ver" --notes $notes $zip $exe SHA256SUMS.txt
           if ($LASTEXITCODE -ne 0) { throw "GitHub Release creation failed for $tag." }
-            }
-            gh release edit $tag --title "Project 5.1 v$ver" --notes $notes
-            if ($LASTEXITCODE -ne 0) { throw "Could not update existing GitHub release $tag." }
-            gh release upload $tag $zip $exe SHA256SUMS.txt
-            if ($LASTEXITCODE -ne 0) { throw "Could not upload Project 5.1 release assets to $tag." }
-          } else {
-            gh release create $tag --title "Project 5.1 v$ver" --notes $notes $zip $exe SHA256SUMS.txt
-            if ($LASTEXITCODE -ne 0) { throw "GitHub release publication failed for $tag." }
-          }
-
