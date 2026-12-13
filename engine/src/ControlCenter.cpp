@@ -1346,9 +1346,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::BeginChild("HomeHeroText",ImVec2(heroTextW,Ui(104.0f)),false,
                               ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar|
                               ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
-            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
-            ImGui::TextDisabled("Dolby Control Center");
+            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Project");
+            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"5.1");
+            ImGui::TextDisabled("Project 5.1");
             const ImVec4 statusColor=isRunning?ImVec4(.15f,.67f,.43f,1.0f):
                 (g_engineEnabled?ImVec4(.82f,.54f,.14f,1.0f):ImVec4(.50f,.55f,.63f,1.0f));
             DrawStatusPill(isRunning?"Encoding":(g_engineEnabled?"Waiting":"Stopped"),statusColor);
@@ -1841,8 +1841,8 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
             DrawControlIcon(d,ControlIcon::Brand,ImVec2(aboutPos.x+Ui(46.0f),aboutPos.y+Ui(46.0f)),
                             64.0f,IM_COL32(55,91,239,255));
             ImGui::Dummy(ImVec2(Ui(92.0f),Ui(102.0f)));
-            ImGui::Text("Virtual AC-3 Encoder Dual");
-            ImGui::TextDisabled("Dolby Control Center  ·  Version %s",VAC3_VERSION);
+            ImGui::Text("Project 5.1");
+            ImGui::TextDisabled("Version %s  ·  DTS 5.1  ·  AC-3 5.1  ·  PCM 2.0",VAC3_VERSION);
             ImGui::Separator();
             ImGui::TextWrapped("Windows real-time audio processor for Dolby Digital (AC-3), DTS, and PCM stereo output. The control center configures the WASAPI engine and monitors six-channel audio levels.");
             ImGui::EndChild();

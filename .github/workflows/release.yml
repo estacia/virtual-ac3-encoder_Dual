@@ -43,7 +43,7 @@ jobs:
             } catch {}
             if (-not $latest) {
               try {
-                $resp = gh api "repos/strepto42/Project 5.1/releases/latest" --jq '.tag_name' 2>$null
+                $resp = gh api "repos/estacia/virtual-ac3-encoder_Dual/releases/latest" --jq '.tag_name' 2>$null
                 if ($resp) { $latest = $resp }
               } catch {}
             }
@@ -150,9 +150,5 @@ jobs:
 
           FFmpeg 9.1 (LGPL) DLLs are bundled; see NOTICE.md for third-party attributions.
           "@
-          try {
-            gh release create $tag --title "v$ver" --notes $notes $zip $exe
-          } catch {
-            Write-Warning "Could not publish GitHub release: $_"
-          }
-          $global:LASTEXITCODE = 0
+          gh release create $tag --title "v$ver" --notes $notes $zip $exe
+          if ($LASTEXITCODE -ne 0) { throw "GitHub release publication failed for $tag." }

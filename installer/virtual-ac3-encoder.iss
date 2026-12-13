@@ -49,20 +49,21 @@ Source: "{#SourceDir}\virtual-ac3-encoder.conf"; DestDir: "{app}"; Flags: onlyif
 Type: files; Name: "{userstartup}\Dolby Control Center.lnk"
 Type: files; Name: "{userstartup}\Virtual AC3 Encoder.lnk"
 Type: files; Name: "{userstartup}\Virtual AC3 Control Center.lnk"
+Type: files; Name: "{userstartup}\Project 5.1.lnk"
 Type: filesandordirs; Name: "{userprograms}\Dolby Control Center"
 
 [Icons]
 ; Autostart minimized to system tray at logon:
-Name: "{userstartup}\Project 5.1"; Filename: "{app}\control_center.exe"; Parameters: "--minimized"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"
+Name: "{userstartup}\Project 5.1"; Filename: "{app}\control_center.exe"; Parameters: "--minimized"; WorkingDir: "{app}"; IconFilename: "{app}\project51.ico"
 ; Start Menu:
-Name: "{group}\Project 5.1";  Filename: "{app}\control_center.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"
+Name: "{group}\Project 5.1";  Filename: "{app}\control_center.exe"; WorkingDir: "{app}"; IconFilename: "{app}\project51.ico"
 Name: "{group}\Edit config";           Filename: "{win}\notepad.exe"; Parameters: """{app}\virtual-ac3-encoder.conf"""
 Name: "{group}\View log";              Filename: "{win}\notepad.exe"; Parameters: """{app}\engine.log"""
 Name: "{group}\List audio devices";    Filename: "{cmd}"; Parameters: "/k """"{app}\engine.exe"""" --list"
 Name: "{group}\Quick start";           Filename: "{app}\QUICKSTART.txt"
 Name: "{group}\Get VB-CABLE (required virtual cable)"; Filename: "https://vb-audio.com/Cable/"
-Name: "{group}\Project page";          Filename: "https://github.com/PatalJunior/virtual-ac3-encoder"
-Name: "{group}\Uninstall Project 5.1"; Filename: "{uninstallexe}"; IconFilename: "{app}\app.ico"
+Name: "{group}\Project page";          Filename: "https://github.com/estacia/virtual-ac3-encoder_Dual"
+Name: "{group}\Uninstall Project 5.1"; Filename: "{uninstallexe}"; IconFilename: "{app}\project51.ico"
 
 [Run]
 ; Refresh any existing pinned taskbar shortcut before launching the upgraded application:
