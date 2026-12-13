@@ -831,7 +831,7 @@ void SetupModernAudioStyle() {
     c[ImGuiCol_Separator]=ImVec4(.86f,.89f,.94f,1);c[ImGuiCol_SeparatorHovered]=ImVec4(.60f,.68f,.84f,1);
     c[ImGuiCol_SeparatorActive]=ImVec4(.25f,.42f,.96f,1);
     c[ImGuiCol_Tab]=ImVec4(.92f,.95f,.99f,1);c[ImGuiCol_TabHovered]=ImVec4(.87f,.91f,.99f,1);
-    c[ImGuiCol_TabActive]=ImVec4(1,1,1,1);c[ImGuiCol_PlotLines]=ImVec4(.25f,.42f,.96f,1);
+    c[ImGuiCol_TabSelected]=ImVec4(1,1,1,1);c[ImGuiCol_PlotLines]=ImVec4(.25f,.42f,.96f,1);
     c[ImGuiCol_PlotHistogram]=ImVec4(.35f,.39f,.91f,1);
 }
 
