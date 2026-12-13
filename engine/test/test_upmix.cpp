@@ -268,14 +268,15 @@ std::vector<double> EncodeTimeDomainNative51Rms(bool input51, bool native51, Spd
 }
 
 std::vector<double> EncodeStereoBassUpmixRms(SpdifEncoder::Upmix mode,
-                                             SpdifEncoder::FilterStatus* finalStatus = nullptr)
+                                             SpdifEncoder::FilterStatus* finalStatus = nullptr,
+                                             bool foldDownLfeToFront = false)
 {
   SpdifEncoder::Params p;
   p.sampleRate = 48000;
   p.inSampleFmt = AV_SAMPLE_FMT_FLT;
   p.upmix = mode;
   p.foldDownCenterToFront = true;
-  p.foldDownLfeToFront = false;
+  p.foldDownLfeToFront = foldDownLfeToFront;
   av_channel_layout_default(&p.inLayout, 2);
 
   SpdifEncoder enc;
@@ -1586,4 +1587,96 @@ TEST_CASE("4.0 layout: Dynamic and Always Surround redirect native Center/LFE an
     CHECK(std::fabs(folded[5] - baseline[5]) < 0.02);
     CHECK(status == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
   }
+}
+
+
+TEST_CASE("Adaptive Matrix + Native 5.1: multi-band steering creates distinct surround channels")
+{
+  const std::vector<double> rms =
+      AntiPhaseSurroundRms(SpdifEncoder::Upmix::AdaptiveMatrixNative51);
+  REQUIRE(rms.size() >= 6);
+  CHECK(rms[0] > 0.02);
+  CHECK(rms[1] > 0.02);
+  CHECK(rms[4] > 0.05);
+  CHECK(rms[5] > 0.05);
+
+  SpdifEncoder::Params p;
+  p.sampleRate = 48000;
+  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+  p.upmix = SpdifEncoder::Upmix::AdaptiveMatrixNative51;
+  av_channel_layout_default(&p.inLayout, 2);
+  SpdifEncoder enc;
+  const bool ok = enc.Init(p);
+  av_channel_layout_uninit(&p.inLayout);
+  REQUIRE(ok);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::AdaptiveSurroundStereo);
+  CHECK(enc.FilterHopFrames() == 0);
+  CHECK(enc.FilterFifoFrames() == 0);
+}
+
+TEST_CASE("Adaptive Matrix + Native 5.1: stereo-in-5.1 is upmixed without an FFT graph")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> rms = EncodeTimeDomainNative51Rms(
+      true, false, SpdifEncoder::Upmix::AdaptiveMatrixNative51, 1.0f, &status);
+  REQUIRE(rms.size() >= 6);
+  CHECK(rms[0] > 0.02);
+  CHECK(rms[1] > 0.02);
+  CHECK(rms[4] > 0.02);
+  CHECK(rms[5] > 0.02);
+  CHECK(status == SpdifEncoder::FilterStatus::AdaptiveSurroundDynamicStereo);
+}
+
+TEST_CASE("Adaptive Matrix + Native 5.1: true native 5.1 bypass and 4.1/4.0 routing remain intact")
+{
+  const std::vector<double> baseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> native = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::AdaptiveMatrixNative51, 1.0f, &status);
+  REQUIRE(baseline.size() >= 6);
+  REQUIRE(native.size() >= 6);
+  for (int ch = 0; ch < 6; ++ch)
+    CHECK(std::fabs(native[static_cast<size_t>(ch)] -
+                    baseline[static_cast<size_t>(ch)]) < 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::AdaptiveSurroundNativeBypass);
+
+  const std::vector<double> layout41 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::AdaptiveMatrixNative51,
+      1.0f, nullptr, false, true);
+  REQUIRE(layout41.size() >= 6);
+  CHECK(layout41[2] < 0.005);
+  CHECK(layout41[3] > 0.02);
+  CHECK(layout41[4] > 0.02);
+  CHECK(layout41[5] > 0.02);
+
+  const std::vector<double> layout40 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::AdaptiveMatrixNative51,
+      1.0f, nullptr, true, false);
+  REQUIRE(layout40.size() >= 6);
+  CHECK(layout40[2] < 0.005);
+  CHECK(layout40[3] < 0.005);
+  CHECK(layout40[4] > 0.02);
+  CHECK(layout40[5] > 0.02);
+}
+
+TEST_CASE("Adaptive Matrix + Native 5.1: synthetic Center and LFE obey 4.1/4.0 layouts")
+{
+  SpdifEncoder::FilterStatus status41 = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> layout41 = EncodeStereoBassUpmixRms(
+      SpdifEncoder::Upmix::AdaptiveMatrixNative51, &status41, false);
+  REQUIRE(layout41.size() >= 6);
+  CHECK(layout41[2] < 0.005);
+  CHECK(layout41[3] > 0.01);
+  CHECK(layout41[4] > 0.01);
+  CHECK(layout41[5] > 0.01);
+  CHECK(status41 == SpdifEncoder::FilterStatus::AdaptiveSurroundStereo);
+
+  const std::vector<double> layout40 = EncodeStereoBassUpmixRms(
+      SpdifEncoder::Upmix::AdaptiveMatrixNative51, nullptr, true);
+  REQUIRE(layout40.size() >= 6);
+  CHECK(layout40[2] < 0.005);
+  CHECK(layout40[3] < 0.005);
+  CHECK(layout40[4] > 0.01);
+  CHECK(layout40[5] > 0.01);
 }
