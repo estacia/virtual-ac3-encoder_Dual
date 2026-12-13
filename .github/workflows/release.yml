@@ -43,7 +43,7 @@ jobs:
             } catch {}
             if (-not $latest) {
               try {
-                $resp = gh api "repos/strepto42/virtual-ac3-encoder/releases/latest" --jq '.tag_name' 2>$null
+                $resp = gh api "repos/strepto42/Project 5.1/releases/latest" --jq '.tag_name' 2>$null
                 if ($resp) { $latest = $resp }
               } catch {}
             }
@@ -57,7 +57,7 @@ jobs:
           "version=$ver" >> $env:GITHUB_OUTPUT
           Write-Host "Release version: $ver"
 
-      - name: Cache FFmpeg dev libs
+      - name: Cache FFmpeg 9.1 dev libs
         id: ffcache
         uses: actions/cache@v4
         with:
@@ -68,6 +68,12 @@ jobs:
         if: steps.ffcache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./scripts/fetch-ffmpeg.ps1
+
+      - name: Fetch Dear ImGui and doctest
+        shell: pwsh
+        run: |
+          ./scripts/fetch-imgui.ps1
+          ./scripts/fetch-doctest.ps1
 
       - name: Configure + build (Release)
         shell: pwsh
@@ -90,13 +96,13 @@ jobs:
           }
           Copy-Item scripts/*.ps1 "$d/scripts"
           Copy-Item README.md,LICENSE,NOTICE.md,CLAUDE.md $d
-          Copy-Item installer/supervisor.vbs,installer/stop-engine.ps1,installer/app.ico $d
+          Copy-Item installer/supervisor.vbs,installer/stop-engine.ps1,installer/app.ico,installer/project51.ico $d
           Copy-Item installer/quickstart.txt "$d/QUICKSTART.txt"
           Copy-Item installer/default.conf "$d/virtual-ac3-encoder.conf"
 
       - name: Create portable zip
         shell: pwsh
-        run: Compress-Archive -Path dist/* -DestinationPath "virtual-ac3-encoder-${{ steps.ver.outputs.version }}-win64.zip" -Force
+        run: Compress-Archive -Path dist/* -DestinationPath "project-5.1-${{ steps.ver.outputs.version }}-win64.zip" -Force
 
       - name: Build installer (Inno Setup)
         shell: pwsh
@@ -114,10 +120,10 @@ jobs:
       - name: Upload artifacts (zip + installer)
         uses: actions/upload-artifact@v4
         with:
-          name: virtual-ac3-encoder-${{ steps.ver.outputs.version }}
+          name: project-5.1-${{ steps.ver.outputs.version }}
           path: |
-            virtual-ac3-encoder-*-win64.zip
-            installer/Output/virtual-ac3-encoder-setup-*.exe
+            project-5.1-*-win64.zip
+            installer/Output/project-5.1-setup-*.exe
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -126,23 +132,23 @@ jobs:
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           $tag = "v$ver"
-          $zip = "virtual-ac3-encoder-$ver-win64.zip"
-          $exe = "installer/Output/virtual-ac3-encoder-setup-$ver.exe"
+          $zip = "project-5.1-$ver-win64.zip"
+          $exe = "installer/Output/project-5.1-setup-$ver.exe"
           $notes = @"
-          **Dolby Control Center** — Real-time multichannel & stereo PCM -> **DTS 5.1** / **Dolby Digital (AC-3) 5.1** / **PCM 2.0** -> IEC 61937 / S-PDIF (Toslink) processor for Windows.
+          **Project 5.1** — Real-time multichannel & stereo PCM -> **DTS 5.1** / **Dolby Digital (AC-3) 5.1** / **PCM 2.0** -> IEC 61937 / S-PDIF (Toslink) processor for Windows.
           A software ``Dolby Digital Live`` & ``DTS Connect`` replacement with a DirectX 11 Control Center, 6-channel VU meters, Dynamic Surround 5.1, Always Surround 5.1, Time-domain Matrix, FFmpeg Surround, and Adaptive Matrix modes.
           Adds three separate reference-inspired stereo upmix modes: DSU-style nine-band adaptive steering (``dsu_native51``), Auro-Matic-style adaptive early-reflection ambience (``auro_matic_native51``), and Pro Logic II-style directional matrix steering (``prologic2_native51``). These are original DSP implementations based on public design principles, not official Dolby/Auro decoders or exact reproductions of proprietary internal algorithms.
           All three modes preserve detected native 5.1 content and support the shared 5.1/4.1/4.0 speaker-layout routing. The Auro-Matic-style mode targets horizontal 5.1 only; this build does not carry Auro height channels.
 
           ## Downloads
-          - **virtual-ac3-encoder-setup-$ver.exe** - **Dolby Control Center** installer (per-user, no admin); auto-starts minimized to tray at logon.
+          - **project-5.1-setup-$ver.exe** - **Project 5.1** installer (per-user, no admin); auto-starts minimized to tray at logon.
           - **$zip** - portable build (extract and run ``control_center.exe`` or ``engine.exe``; see ``QUICKSTART.txt``).
 
           ## Requires
           A virtual audio cable to capture audio - install **VB-CABLE** (https://vb-audio.com/Cable/) and
           set ``CABLE Input`` as your default playback device, plus an optical output connected to your receiver/soundbar.
 
-          FFmpeg (LGPL) DLLs are bundled; see NOTICE.md for third-party attributions.
+          FFmpeg 9.1 (LGPL) DLLs are bundled; see NOTICE.md for third-party attributions.
           "@
           try {
             gh release create $tag --title "v$ver" --notes $notes $zip $exe

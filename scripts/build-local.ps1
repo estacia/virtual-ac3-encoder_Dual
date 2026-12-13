@@ -5,6 +5,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Refresh the pinned build dependencies before configuring the local release build.
+& "$PSScriptRoot\fetch-ffmpeg.ps1"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& "$PSScriptRoot\fetch-imgui.ps1"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& "$PSScriptRoot\fetch-doctest.ps1"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+
 # 1. Load PortableBuildTools environment into current session (no logout required)
 if (Test-Path "C:\BuildTools\devcmd.ps1") {
     . "C:\BuildTools\devcmd.ps1"

@@ -32,7 +32,7 @@ The real-time design (output clock = master, ring buffer, periodic latency-trim)
 ## Build & test
 **Engine** (do this first; FFmpeg dev libs are not committed):
 ```powershell
-scripts\fetch-ffmpeg.ps1          # FFmpeg 8.x shared dev libs → third_party/ffmpeg
+scripts\fetch-ffmpeg.ps1          # FFmpeg 9.1.x shared dev libs → third_party/ffmpeg
 cmake -S engine -B engine\build -G "Visual Studio 17 2022" -A x64
 cmake --build engine\build --config Release
 ctest --test-dir engine\build -C Release --output-on-failure   # doctest unit tests
@@ -51,7 +51,7 @@ Offline encoder check: `scripts\make-test-wav.ps1` then
 ## Gotchas (learned the hard way — don't regress these)
 - **Modern FFmpeg API only.** Use `AVChannelLayout`, `swr_alloc_set_opts2`,
   `avcodec_send_frame`/`receive_packet`. SoundPusher's old API (`codec->channel_layout`,
-  `codec->encode2`) does NOT compile against FFmpeg 8 (avcodec-62).
+  `codec->encode2`) does NOT compile against FFmpeg 9.1 (avcodec-63).
 - **AC3 encoder needs `AV_SAMPLE_FMT_FLTP`** (planar float); swr converts to it. Sample rate must
   be 48000/44100/32000.
 - **`WasapiPassthrough::InitExclusive` must `Activate` the `IAudioClient` before
