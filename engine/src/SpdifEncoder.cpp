@@ -285,6 +285,396 @@ void SpdifEncoder::ApplyAdaptiveMatrixUpmix(AVFrame* target)
   }
 }
 
+
+void SpdifEncoder::ApplyDsuUpmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Public DSU material describes frequency-domain, perceptually spaced,
+  // independently steered bands. This implementation approximates that
+  // architecture with a low-latency complementary IIR filterbank: eight
+  // logarithmically spaced crossovers create nine independently analysed bands.
+  // It deliberately avoids using Dolby's undisclosed coefficients or code.
+  constexpr std::array<float, 8> kCrossovers{
+      90.0f, 180.0f, 360.0f, 720.0f, 1440.0f, 2880.0f, 5760.0f, 11520.0f};
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.055f * sampleRate_));
+  const float alphaSteer = 1.0f - std::exp(-1.0f / (0.035f * sampleRate_));
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+    std::array<float, 9> bandL{};
+    std::array<float, 9> bandR{};
+
+    for (std::size_t x = 0; x < kCrossovers.size(); ++x)
+    {
+      const float alpha = 1.0f - std::exp(-2.0f * kPi * kCrossovers[x] / sampleRate_);
+      const float previousL = dsuLowL_[x];
+      const float previousR = dsuLowR_[x];
+      dsuLowL_[x] += alpha * (left - dsuLowL_[x]);
+      dsuLowR_[x] += alpha * (right - dsuLowR_[x]);
+      bandL[x] = dsuLowL_[x] - previousL;
+      bandR[x] = dsuLowR_[x] - previousR;
+    }
+    // Re-form exact complementary bands from adjacent low-pass outputs.
+    bandL[0] = dsuLowL_[0];
+    bandR[0] = dsuLowR_[0];
+    for (std::size_t x = 1; x < kCrossovers.size(); ++x)
+    {
+      bandL[x] = dsuLowL_[x] - dsuLowL_[x - 1];
+      bandR[x] = dsuLowR_[x] - dsuLowR_[x - 1];
+    }
+    bandL[8] = left - dsuLowL_[7];
+    bandR[8] = right - dsuLowR_[7];
+
+    float center = 0.0f;
+    float rearLeft = 0.0f;
+    float rearRight = 0.0f;
+    float diffuseInput = 0.0f;
+    float overallAmbience = 0.0f;
+    float lowForLfe = 0.0f;
+
+    for (std::size_t band = 0; band < bandL.size(); ++band)
+    {
+      const float l = bandL[band];
+      const float r = bandR[band];
+      const float mid = 0.5f * (l + r);
+      const float side = 0.5f * (l - r);
+
+      dsuEnergyL_[band] += alphaEnergy * (l * l - dsuEnergyL_[band]);
+      dsuEnergyR_[band] += alphaEnergy * (r * r - dsuEnergyR_[band]);
+      dsuCross_[band] += alphaEnergy * (l * r - dsuCross_[band]);
+      dsuMidEnergy_[band] += alphaEnergy * (mid * mid - dsuMidEnergy_[band]);
+      dsuSideEnergy_[band] += alphaEnergy * (side * side - dsuSideEnergy_[band]);
+
+      const float denominator = std::sqrt(std::max(
+          1.0e-12f, dsuEnergyL_[band] * dsuEnergyR_[band]));
+      const float correlation = std::clamp(dsuCross_[band] / denominator, -1.0f, 1.0f);
+      const float balance = std::clamp(
+          std::fabs(dsuEnergyL_[band] - dsuEnergyR_[band]) /
+          (dsuEnergyL_[band] + dsuEnergyR_[band] + 1.0e-12f), 0.0f, 1.0f);
+      const float width = std::sqrt(std::clamp(
+          dsuSideEnergy_[band] /
+          (dsuMidEnergy_[band] + dsuSideEnergy_[band] + 1.0e-12f), 0.0f, 1.0f));
+
+      const float envelope = std::sqrt(dsuEnergyL_[band] + dsuEnergyR_[band] + 1.0e-12f);
+      const float crest = std::clamp(std::sqrt(l * l + r * r) / (envelope + 1.0e-6f),
+                                     0.0f, 4.0f);
+      dsuTransient_[band] += 0.12f * (crest - dsuTransient_[band]);
+      const float transientGuard = std::clamp(
+          1.0f - 0.12f * std::max(0.0f, dsuTransient_[band] - 1.0f), 0.55f, 1.0f);
+
+      // Per-band steering: coherent, centered material is anchored to the
+      // front center; wide and anti-correlated material is preferentially
+      // expanded into the rear field. Hard-panned content remains front-biased.
+      const float centered = std::clamp((correlation - 0.05f) / 0.95f, 0.0f, 1.0f) *
+                             (1.0f - 0.82f * balance);
+      const float rearSteer = std::clamp(
+          0.06f + 0.70f * width + 0.28f * std::max(0.0f, -correlation) -
+          0.24f * balance, 0.0f, 0.90f) * transientGuard;
+      dsuSteer_[band] += alphaSteer * (rearSteer - dsuSteer_[band]);
+
+      center += mid * (0.48f * centered);
+      rearLeft += (0.46f * side + 0.16f * mid) * dsuSteer_[band];
+      rearRight += (-0.46f * side + 0.16f * mid) * dsuSteer_[band];
+      diffuseInput += mid * (0.12f + 0.22f * dsuSteer_[band]);
+      overallAmbience = std::max(overallAmbience, dsuSteer_[band]);
+      if (band < 2)
+        lowForLfe += mid * (band == 0 ? 0.72f : 0.28f);
+    }
+
+    const float diffuseLeft =
+        dsuDiffusers_[1].Process(dsuDiffusers_[0].Process(diffuseInput));
+    const float diffuseRight =
+        dsuDiffusers_[3].Process(dsuDiffusers_[2].Process(diffuseInput));
+    rearLeft += 0.20f * diffuseLeft * overallAmbience;
+    rearRight += 0.20f * diffuseRight * overallAmbience;
+
+    dsuLfeState_ += alphaLfe * (lowForLfe - dsuLfeState_);
+    // Keep the original stereo front image intact; the additional channels
+    // are matrix-derived supplements, not replacements for the source pair.
+    fc[i] = center;
+    lfe[i] = 0.22f * dsuLfeState_;
+    sl[i] = std::clamp(rearLeft, -0.95f, 0.95f);
+    sr[i] = std::clamp(rearRight, -0.95f, 0.95f);
+  }
+}
+
+void SpdifEncoder::ApplyAuroMaticUpmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Auro's public engine white paper says the source channels are kept intact
+  // and adaptively placed in a recording-like 3D environment. Auro-Matic Pro
+  // also publicly describes early-reflection patterns and content presets.
+  // This 5.1 adaptation keeps FL/FR bit-identical and adds a medium-strength
+  // early-reflection/diffuse field to the horizontal surround pair. It cannot
+  // synthesize real height channels inside a six-channel AC-3/DTS 5.1 carrier.
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.080f * sampleRate_));
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+  const float reflectionStrength = 0.62f; // Medium-style default; no proprietary preset coefficients.
+
+  const std::size_t tap7 = static_cast<std::size_t>(sampleRate_ * 0.0073f);
+  const std::size_t tap13 = static_cast<std::size_t>(sampleRate_ * 0.0131f);
+  const std::size_t tap21 = static_cast<std::size_t>(sampleRate_ * 0.0217f);
+  const std::size_t tap32 = static_cast<std::size_t>(sampleRate_ * 0.0329f);
+  const std::size_t tap45 = static_cast<std::size_t>(sampleRate_ * 0.0451f);
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+    const float mid = 0.5f * (left + right);
+    const float side = 0.5f * (left - right);
+
+    const float midPower = mid * mid;
+    const float sidePower = side * side;
+    auroEnergyMid_ += alphaEnergy * (midPower - auroEnergyMid_);
+    auroEnergySide_ += alphaEnergy * (sidePower - auroEnergySide_);
+    const float width = std::sqrt(std::clamp(
+        auroEnergySide_ / (auroEnergyMid_ + auroEnergySide_ + 1.0e-12f), 0.0f, 1.0f));
+    const float totalEnv = std::sqrt(auroEnergyMid_ + auroEnergySide_ + 1.0e-12f);
+    const float crest = std::clamp(std::sqrt(midPower + sidePower) /
+                                   (totalEnv + 1.0e-6f), 0.0f, 4.0f);
+    const float transientGuard = std::clamp(1.0f - 0.10f * std::max(0.0f, crest - 1.0f),
+                                            0.62f, 1.0f);
+    const float roomGain = reflectionStrength *
+        std::clamp(0.42f + 0.36f * width, 0.35f, 0.88f) * transientGuard;
+
+    auroDelayL_.Push(left);
+    auroDelayR_.Push(right);
+    const float earlyLeft =
+        0.38f * auroDelayL_.Read(tap7) +
+        0.24f * auroDelayR_.Read(tap13) +
+        0.20f * auroDelayL_.Read(tap21) +
+        0.10f * auroDelayR_.Read(tap32) +
+        0.08f * auroDelayL_.Read(tap45);
+    const float earlyRight =
+        0.38f * auroDelayR_.Read(tap7) +
+        0.24f * auroDelayL_.Read(tap13) +
+        0.20f * auroDelayR_.Read(tap21) +
+        0.10f * auroDelayL_.Read(tap32) +
+        0.08f * auroDelayR_.Read(tap45);
+
+    const float diffuseInput = 0.66f * mid + 0.34f * side;
+    const float diffuseLeft =
+        auroDiffusers_[1].Process(auroDiffusers_[0].Process(diffuseInput));
+    const float diffuseRight =
+        auroDiffusers_[3].Process(auroDiffusers_[2].Process(diffuseInput));
+
+    // The center generator is intentionally conservative. It adds a stable
+    // center image without subtracting or steering the original FL/FR program.
+    const float centerCue = std::clamp(
+        auroEnergyMid_ / (auroEnergyMid_ + auroEnergySide_ + 1.0e-12f),
+        0.0f, 1.0f);
+    fc[i] = 0.38f * mid * centerCue;
+    sl[i] = std::clamp(roomGain * (0.64f * earlyLeft + 0.22f * diffuseLeft +
+                                   0.10f * side), -0.90f, 0.90f);
+    sr[i] = std::clamp(roomGain * (0.64f * earlyRight + 0.22f * diffuseRight -
+                                   0.10f * side), -0.90f, 0.90f);
+
+    auroLfeState_ += alphaLfe * (mid - auroLfeState_);
+    lfe[i] = 0.20f * auroLfeState_;
+  }
+}
+
+void SpdifEncoder::ApplyProLogic2Upmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Public PLII-related patents describe adaptive steering from L/R/C/S power
+  // estimates, center-width/dimension/panorama controls, delayed surround paths,
+  // and surround low-pass filtering around 7 kHz. This is a new implementation
+  // of those published principles, not Dolby's licensed decoder or coefficients.
+  constexpr std::array<float, 5> kCrossovers{250.0f, 600.0f, 1500.0f, 3500.0f, 7000.0f};
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.045f * sampleRate_));
+  const float alphaSteer = 1.0f - std::exp(-1.0f / (0.020f * sampleRate_));
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+  const float alphaSurround = 1.0f - std::exp(-2.0f * kPi * 7000.0f / sampleRate_);
+  const std::size_t surroundDelay = static_cast<std::size_t>(sampleRate_ * 0.010f);
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+    std::array<float, 6> bandL{};
+    std::array<float, 6> bandR{};
+
+    for (std::size_t x = 0; x < kCrossovers.size(); ++x)
+    {
+      const float alpha = 1.0f - std::exp(-2.0f * kPi * kCrossovers[x] / sampleRate_);
+      pl2LowL_[x] += alpha * (left - pl2LowL_[x]);
+      pl2LowR_[x] += alpha * (right - pl2LowR_[x]);
+    }
+    bandL[0] = pl2LowL_[0];
+    bandR[0] = pl2LowR_[0];
+    for (std::size_t x = 1; x < kCrossovers.size(); ++x)
+    {
+      bandL[x] = pl2LowL_[x] - pl2LowL_[x - 1];
+      bandR[x] = pl2LowR_[x] - pl2LowR_[x - 1];
+    }
+    bandL[5] = left - pl2LowL_[4];
+    bandR[5] = right - pl2LowR_[4];
+
+    float center = 0.0f;
+    float surroundLeft = 0.0f;
+    float surroundRight = 0.0f;
+    float lfeInput = 0.0f;
+
+    for (std::size_t band = 0; band < bandL.size(); ++band)
+    {
+      const float l = bandL[band];
+      const float r = bandR[band];
+      const float mid = 0.5f * (l + r);
+      const float side = 0.5f * (l - r);
+
+      pl2EnergyL_[band] += alphaEnergy * (l * l - pl2EnergyL_[band]);
+      pl2EnergyR_[band] += alphaEnergy * (r * r - pl2EnergyR_[band]);
+      pl2Cross_[band] += alphaEnergy * (l * r - pl2Cross_[band]);
+      pl2MidEnergy_[band] += alphaEnergy * (mid * mid - pl2MidEnergy_[band]);
+      pl2SideEnergy_[band] += alphaEnergy * (side * side - pl2SideEnergy_[band]);
+
+      const float balance = std::clamp(
+          std::fabs(pl2EnergyL_[band] - pl2EnergyR_[band]) /
+          (pl2EnergyL_[band] + pl2EnergyR_[band] + 1.0e-12f), 0.0f, 1.0f);
+      const float midEnergy = pl2MidEnergy_[band];
+      const float sideEnergy = pl2SideEnergy_[band];
+      const float direction = (midEnergy - sideEnergy) /
+                              (midEnergy + sideEnergy + 1.0e-12f);
+      const float correlation = std::clamp(
+          pl2Cross_[band] /
+          std::sqrt(std::max(1.0e-12f, pl2EnergyL_[band] * pl2EnergyR_[band])),
+          -1.0f, 1.0f);
+      const float frontDominance = std::clamp((direction - 0.10f) / 0.90f, 0.0f, 1.0f);
+      const float rearDominance = std::clamp((-direction + 0.08f) / 0.92f, 0.0f, 1.0f);
+      const float centerGain = frontDominance * std::clamp(
+          (correlation + 0.15f) / 1.15f, 0.0f, 1.0f) * (1.0f - 0.88f * balance);
+      const float rearGain = std::clamp(
+          rearDominance * (0.82f - 0.28f * balance) +
+          0.20f * std::max(0.0f, -correlation), 0.0f, 0.92f);
+      pl2Steer_[band] += alphaSteer * (rearGain - pl2Steer_[band]);
+
+      center += mid * (0.70710678f * centerGain);
+      surroundLeft += (0.76f * side + 0.08f * mid) * pl2Steer_[band];
+      surroundRight += (-0.76f * side + 0.08f * mid) * pl2Steer_[band];
+      if (band < 2)
+        lfeInput += mid * (band == 0 ? 0.75f : 0.25f);
+    }
+
+    // PLII-style surrounds are delayed and band-limited before L/R diffusion.
+    pl2SurroundLowL_ += alphaSurround * (surroundLeft - pl2SurroundLowL_);
+    pl2SurroundLowR_ += alphaSurround * (surroundRight - pl2SurroundLowR_);
+    pl2DelayL_.Push(pl2SurroundLowL_);
+    pl2DelayR_.Push(pl2SurroundLowR_);
+    const float delayedLeft = pl2DelayL_.Read(surroundDelay);
+    const float delayedRight = pl2DelayR_.Read(surroundDelay);
+    const float diffuseLeft = pl2Diffusers_[1].Process(
+        pl2Diffusers_[0].Process(0.5f * (delayedLeft + delayedRight)));
+    const float diffuseRight = pl2Diffusers_[3].Process(
+        pl2Diffusers_[2].Process(0.5f * (delayedLeft + delayedRight)));
+
+    fc[i] = center;
+    sl[i] = std::clamp(0.70f * delayedLeft + 0.22f * diffuseLeft, -0.90f, 0.90f);
+    sr[i] = std::clamp(0.70f * delayedRight + 0.22f * diffuseRight, -0.90f, 0.90f);
+    pl2LfeState_ += alphaLfe * (lfeInput - pl2LfeState_);
+    lfe[i] = 0.22f * pl2LfeState_;
+  }
+}
+
+void SpdifEncoder::ApplySelectedSteeredUpmix(AVFrame* target)
+{
+  switch (upmixMode_)
+  {
+    case Upmix::DsuNative51: ApplyDsuUpmix(target); break;
+    case Upmix::AuroMaticNative51: ApplyAuroMaticUpmix(target); break;
+    case Upmix::ProLogic2Native51: ApplyProLogic2Upmix(target); break;
+    default: ApplyAdaptiveMatrixUpmix(target); break;
+  }
+}
+
+void SpdifEncoder::ResetSteeredUpmixState()
+{
+  adaptiveLowL_ = adaptiveLowR_ = 0.0f;
+  adaptiveUpperL_ = adaptiveUpperR_ = 0.0f;
+  adaptiveLfeState_ = 0.0f;
+  adaptiveEnergyL_.fill(0.0f);
+  adaptiveEnergyR_.fill(0.0f);
+  adaptiveCross_.fill(0.0f);
+  adaptiveMidEnergy_.fill(0.0f);
+  adaptiveSideEnergy_.fill(0.0f);
+  adaptiveSteer_.fill(0.0f);
+  for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
+
+  dsuLowL_.fill(0.0f);
+  dsuLowR_.fill(0.0f);
+  dsuEnergyL_.fill(0.0f);
+  dsuEnergyR_.fill(0.0f);
+  dsuCross_.fill(0.0f);
+  dsuMidEnergy_.fill(0.0f);
+  dsuSideEnergy_.fill(0.0f);
+  dsuSteer_.fill(0.0f);
+  dsuTransient_.fill(0.0f);
+  dsuLfeState_ = 0.0f;
+  for (auto& diffuser : dsuDiffusers_) diffuser.Reset();
+
+  auroDelayL_.Reset();
+  auroDelayR_.Reset();
+  auroEnergyMid_ = auroEnergySide_ = auroLfeState_ = 0.0f;
+  for (auto& diffuser : auroDiffusers_) diffuser.Reset();
+
+  pl2LowL_.fill(0.0f);
+  pl2LowR_.fill(0.0f);
+  pl2EnergyL_.fill(0.0f);
+  pl2EnergyR_.fill(0.0f);
+  pl2Cross_.fill(0.0f);
+  pl2MidEnergy_.fill(0.0f);
+  pl2SideEnergy_.fill(0.0f);
+  pl2Steer_.fill(0.0f);
+  pl2DelayL_.Reset();
+  pl2DelayR_.Reset();
+  pl2LfeState_ = 0.0f;
+  pl2SurroundLowL_ = pl2SurroundLowR_ = 0.0f;
+  for (auto& diffuser : pl2Diffusers_) diffuser.Reset();
+}
+
 void SpdifEncoder::ApplySpeakerLayoutFoldDown(AVFrame* target)
 {
   if (!target || !target->extended_data || !codecCtx_ ||
