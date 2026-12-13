@@ -696,14 +696,14 @@ void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, I
     case ControlIcon::Pulse:
         line(-10,1,-6,1);line(-6,1,-3,-6);line(-3,-6,1,8);line(1,8,5,-3);line(5,-3,8,1);line(8,1,11,1);break;
     case ControlIcon::Devices:
-        draw->AddRect(ImVec2(c.x-9*s,c.y-8*s),ImVec2(c.x-1*s,c.y+8*s),color,1.8f,0,t);
-        draw->AddRect(ImVec2(c.x+3*s,c.y-8*s),ImVec2(c.x+11*s,c.y+8*s),color,1.8f,0,t);
+        draw->AddRect(ImVec2(c.x-9*s,c.y-8*s),ImVec2(c.x-1*s,c.y+8*s),color,1.8f,t,0);
+        draw->AddRect(ImVec2(c.x+3*s,c.y-8*s),ImVec2(c.x+11*s,c.y+8*s),color,1.8f,t,0);
         dot(-5,4,1.5f);dot(7,4,1.5f);line(-7,-4,-3,-4,t*.8f);line(5,-4,9,-4,t*.8f);break;
     case ControlIcon::Surround:
         line(0,0,-8,-7);line(0,0,8,-7);line(0,0,-8,7);line(0,0,8,7);
         dot(0,0,3);dot(-8,-7);dot(8,-7);dot(-8,7);dot(8,7);break;
     case ControlIcon::Speakers:
-        draw->AddRect(ImVec2(c.x-8*s,c.y-10*s),ImVec2(c.x+4*s,c.y+10*s),color,2,0,t);
+        draw->AddRect(ImVec2(c.x-8*s,c.y-10*s),ImVec2(c.x+4*s,c.y+10*s),color,2,t,0);
         draw->AddCircle(ImVec2(c.x-2*s,c.y-3*s),2*s,color,16,t);
         draw->AddCircle(ImVec2(c.x-2*s,c.y+5*s),3*s,color,16,t);
         line(7,-5,10,-2);line(10,-2,10,2);line(10,2,7,5);break;
