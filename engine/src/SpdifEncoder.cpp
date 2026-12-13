@@ -46,13 +46,27 @@ void SpdifEncoder::GetChannelLevels(float outPeaks[6], float outRms[6]) const
 
 SpdifEncoder::FilterStatus SpdifEncoder::GetFilterStatus() const
 {
-  if (adaptiveMatrixNative51_)
+  if (steeredUpmixer_)
   {
-    if (adaptiveMatrixNativeBypassed_)
-      return FilterStatus::AdaptiveSurroundNativeBypass;
-    return inLayout_.nb_channels > 2
-        ? FilterStatus::AdaptiveSurroundDynamicStereo
-        : FilterStatus::AdaptiveSurroundStereo;
+    const bool dynamicStereo = inLayout_.nb_channels > 2;
+    if (upmixMode_ == Upmix::DsuNative51)
+    {
+      if (adaptiveMatrixNativeBypassed_) return FilterStatus::DsuSurroundNativeBypass;
+      return dynamicStereo ? FilterStatus::DsuSurroundDynamicStereo : FilterStatus::DsuSurroundStereo;
+    }
+    if (upmixMode_ == Upmix::AuroMaticNative51)
+    {
+      if (adaptiveMatrixNativeBypassed_) return FilterStatus::AuroMaticNativeBypass;
+      return dynamicStereo ? FilterStatus::AuroMaticDynamicStereo : FilterStatus::AuroMaticStereo;
+    }
+    if (upmixMode_ == Upmix::ProLogic2Native51)
+    {
+      if (adaptiveMatrixNativeBypassed_) return FilterStatus::ProLogic2NativeBypass;
+      return dynamicStereo ? FilterStatus::ProLogic2DynamicStereo : FilterStatus::ProLogic2Stereo;
+    }
+    if (adaptiveMatrixNativeBypassed_) return FilterStatus::AdaptiveSurroundNativeBypass;
+    return dynamicStereo ? FilterStatus::AdaptiveSurroundDynamicStereo
+                         : FilterStatus::AdaptiveSurroundStereo;
   }
   if (ffmpegSurroundNative51_)
   {
@@ -1054,18 +1068,13 @@ void SpdifEncoder::Close()
   timeDomainNative51_ = false;
   ffmpegSurroundNative51_ = false;
   adaptiveMatrixNative51_ = false;
+  dsuNative51_ = false;
+  auroMaticNative51_ = false;
+  proLogic2Native51_ = false;
+  steeredUpmixer_ = false;
   adaptiveMatrixActive_ = false;
   adaptiveMatrixNativeBypassed_ = false;
-  adaptiveLowL_ = adaptiveLowR_ = 0.0f;
-  adaptiveUpperL_ = adaptiveUpperR_ = 0.0f;
-  adaptiveLfeState_ = 0.0f;
-  adaptiveEnergyL_.fill(0.0f);
-  adaptiveEnergyR_.fill(0.0f);
-  adaptiveCross_.fill(0.0f);
-  adaptiveMidEnergy_.fill(0.0f);
-  adaptiveSideEnergy_.fill(0.0f);
-  adaptiveSteer_.fill(0.0f);
-  for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
+  ResetSteeredUpmixState();
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
@@ -1312,7 +1321,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     usedUpmixFilter = true;
     haveProcessedChunk = true;
   }
-  else if (adaptiveMatrixNative51_ && dynamicUpmix_)
+  else if (steeredUpmixer_ && dynamicUpmix_)
   {
     // Same strict Native 5.1 detector and 250 ms centerless-layout transition
     // as the FFmpeg Native 5.1 mode. Only the stereo upmix calculator differs.
@@ -1372,16 +1381,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       {
         // Drop old decorrelator history when switching back to native 5.1,
         // so no frozen pre-bypass ambience leaks into the next stereo program.
-        adaptiveLowL_ = adaptiveLowR_ = 0.0f;
-        adaptiveUpperL_ = adaptiveUpperR_ = 0.0f;
-        adaptiveLfeState_ = 0.0f;
-        adaptiveEnergyL_.fill(0.0f);
-        adaptiveEnergyR_.fill(0.0f);
-        adaptiveCross_.fill(0.0f);
-        adaptiveMidEnergy_.fill(0.0f);
-        adaptiveSideEnergy_.fill(0.0f);
-        adaptiveSteer_.fill(0.0f);
-        for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
+        ResetSteeredUpmixState();
       }
       adaptiveMatrixNativeBypassed_ = (hasDiscreteActivity || inLayout_.nb_channels > 2);
       adaptiveMatrixActive_ = false;
@@ -1391,7 +1391,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     else
     {
       adaptiveMatrixNativeBypassed_ = false;
-      ApplyAdaptiveMatrixUpmix(chunkFrame_);
+      ApplySelectedSteeredUpmix(chunkFrame_);
       adaptiveMatrixActive_ = true;
     }
     haveProcessedChunk = true;
@@ -1569,11 +1569,11 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       haveProcessedChunk = true;
     }
   }
-  else if (adaptiveMatrixNative51_)
+  else if (steeredUpmixer_)
   {
     if (!convertDirect(swr_)) return -1;
     adaptiveMatrixNativeBypassed_ = false;
-    ApplyAdaptiveMatrixUpmix(chunkFrame_);
+    ApplySelectedSteeredUpmix(chunkFrame_);
     adaptiveMatrixActive_ = true;
     haveProcessedChunk = true;
   }
@@ -1772,7 +1772,7 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   // FFT-based Dynamic/Always Surround creates Center and LFE while constructing 5.1.
   // Centerless layouts omit synthetic Center. 4.1 retains generated LFE, while 4.0
   // omits it as well (the original stereo remains intact in FL/FR).
-  if ((usedUpmixFilter || (adaptiveMatrixNative51_ && adaptiveMatrixActive_)) &&
+  if ((usedUpmixFilter || (steeredUpmixer_ && adaptiveMatrixActive_)) &&
       foldDownCenterToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
   {
     std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
