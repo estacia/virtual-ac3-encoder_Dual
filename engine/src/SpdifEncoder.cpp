@@ -46,6 +46,28 @@ void SpdifEncoder::GetChannelLevels(float outPeaks[6], float outRms[6]) const
 
 SpdifEncoder::FilterStatus SpdifEncoder::GetFilterStatus() const
 {
+  if (steeredUpmixer_)
+  {
+    const bool dynamicStereo = inLayout_.nb_channels > 2;
+    if (upmixMode_ == Upmix::DsuNative51)
+    {
+      if (adaptiveMatrixNativeBypassed_) return FilterStatus::DsuSurroundNativeBypass;
+      return dynamicStereo ? FilterStatus::DsuSurroundDynamicStereo : FilterStatus::DsuSurroundStereo;
+    }
+    if (upmixMode_ == Upmix::AuroMaticNative51)
+    {
+      if (adaptiveMatrixNativeBypassed_) return FilterStatus::AuroMaticNativeBypass;
+      return dynamicStereo ? FilterStatus::AuroMaticDynamicStereo : FilterStatus::AuroMaticStereo;
+    }
+    if (upmixMode_ == Upmix::ProLogic2Native51)
+    {
+      if (adaptiveMatrixNativeBypassed_) return FilterStatus::ProLogic2NativeBypass;
+      return dynamicStereo ? FilterStatus::ProLogic2DynamicStereo : FilterStatus::ProLogic2Stereo;
+    }
+    if (adaptiveMatrixNativeBypassed_) return FilterStatus::AdaptiveSurroundNativeBypass;
+    return dynamicStereo ? FilterStatus::AdaptiveSurroundDynamicStereo
+                         : FilterStatus::AdaptiveSurroundStereo;
+  }
   if (ffmpegSurroundNative51_)
   {
     if (!dynamicUpmix_)
@@ -90,6 +112,8 @@ uint32_t SpdifEncoder::FilterFifoFrames() const
 
 uint32_t SpdifEncoder::FilterFifoTargetFrames() const
 {
+  if (steeredUpmixer_)
+    return 0;
   if (!useFilter_ && !dynamicUpmix_)
     return 0;
   const int minimum = std::max(framesPerPacket_, surroundHopFrames_);
@@ -98,6 +122,8 @@ uint32_t SpdifEncoder::FilterFifoTargetFrames() const
 
 uint32_t SpdifEncoder::FilterHopFrames() const
 {
+  if (steeredUpmixer_)
+    return 0;
   return (useFilter_ || dynamicUpmix_)
       ? static_cast<uint32_t>(surroundHopFrames_) : 0;
 }
@@ -140,6 +166,530 @@ void SpdifEncoder::ApplyTimeDomainUpmix(AVFrame* target)
     lfeFilterState_ += alpha * (mid - lfeFilterState_);
     lfe[i] = lfeFilterState_ * 0.31622777f;
   }
+}
+
+void SpdifEncoder::ApplyAdaptiveMatrixUpmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Three complementary bands are formed with first-order low-pass crossovers:
+  // <220 Hz, 220 Hz-3.2 kHz, and >3.2 kHz. Smoothed per-band energy/correlation
+  // drives the steering matrix, so routing does not jump with individual samples.
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaLow = 1.0f - std::exp(-2.0f * kPi * 220.0f / sampleRate_);
+  const float alphaUpper = 1.0f - std::exp(-2.0f * kPi * 3200.0f / sampleRate_);
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.045f * sampleRate_));
+  const float alphaSteer = 1.0f - std::exp(-1.0f / (0.025f * sampleRate_));
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+
+    adaptiveLowL_ += alphaLow * (left - adaptiveLowL_);
+    adaptiveLowR_ += alphaLow * (right - adaptiveLowR_);
+    adaptiveUpperL_ += alphaUpper * (left - adaptiveUpperL_);
+    adaptiveUpperR_ += alphaUpper * (right - adaptiveUpperR_);
+
+    const float leftBand[3] = {
+      adaptiveLowL_,
+      adaptiveUpperL_ - adaptiveLowL_,
+      left - adaptiveUpperL_
+    };
+    const float rightBand[3] = {
+      adaptiveLowR_,
+      adaptiveUpperR_ - adaptiveLowR_,
+      right - adaptiveUpperR_
+    };
+    float midBand[3]{};
+    float sideBand[3]{};
+    float steering[3]{};
+
+    for (int band = 0; band < 3; ++band)
+    {
+      const float l = leftBand[band];
+      const float r = rightBand[band];
+      const float mid = 0.5f * (l + r);
+      const float side = 0.5f * (l - r);
+      midBand[band] = mid;
+      sideBand[band] = side;
+
+      adaptiveEnergyL_[band] += alphaEnergy * (l * l - adaptiveEnergyL_[band]);
+      adaptiveEnergyR_[band] += alphaEnergy * (r * r - adaptiveEnergyR_[band]);
+      adaptiveCross_[band] += alphaEnergy *
+          (l * r - adaptiveCross_[band]);
+      adaptiveMidEnergy_[band] += alphaEnergy *
+          (mid * mid - adaptiveMidEnergy_[band]);
+      adaptiveSideEnergy_[band] += alphaEnergy *
+          (side * side - adaptiveSideEnergy_[band]);
+
+      const float denominator =
+          std::sqrt(std::max(1.0e-12f,
+              adaptiveEnergyL_[band] * adaptiveEnergyR_[band]));
+      const float correlation = std::clamp(
+          adaptiveCross_[band] / denominator, -1.0f, 1.0f);
+      const float balance = std::clamp(
+          std::fabs(adaptiveEnergyL_[band] - adaptiveEnergyR_[band]) /
+          (adaptiveEnergyL_[band] + adaptiveEnergyR_[band] + 1.0e-12f),
+          0.0f, 1.0f);
+      const float width = std::sqrt(std::clamp(
+          adaptiveSideEnergy_[band] /
+          (adaptiveMidEnergy_[band] + adaptiveSideEnergy_[band] + 1.0e-12f),
+          0.0f, 1.0f));
+
+      // Strongly correlated mono/center material stays at the front. Wide or
+      // anti-correlated material is steered to the rear, while hard-panned
+      // material is kept predominantly on its original front side.
+      const float antiPhaseCue = std::max(0.0f, -correlation);
+      const float rawSteer = std::clamp(
+          width * (0.82f + 0.18f * antiPhaseCue) * (1.0f - 0.93f * balance),
+          0.0f, 0.98f);
+      adaptiveSteer_[band] += alphaSteer * (rawSteer - adaptiveSteer_[band]);
+      steering[band] = adaptiveSteer_[band];
+    }
+
+    // Schroeder-style all-pass decorrelation is applied only to the diffuse
+    // mid/high ambience sent to the rear pair. It creates distinct rear
+    // waveforms without a block FFT or a fixed look-ahead buffer.
+    const float diffuseInput =
+        0.72f * midBand[1] + 0.28f * midBand[2] + 0.10f * midBand[0];
+    const float diffuseLeft =
+        adaptiveDiffusers_[1].Process(adaptiveDiffusers_[0].Process(diffuseInput));
+    const float diffuseRight =
+        adaptiveDiffusers_[3].Process(adaptiveDiffusers_[2].Process(diffuseInput));
+    const float ambienceSteer = std::max(steering[1], steering[2]);
+
+    const float rearLeft =
+        0.22f * sideBand[0] * steering[0] +
+        0.58f * sideBand[1] * steering[1] +
+        0.46f * sideBand[2] * steering[2] +
+        0.20f * diffuseLeft * ambienceSteer;
+    const float rearRight =
+       -0.22f * sideBand[0] * steering[0] -
+        0.58f * sideBand[1] * steering[1] -
+        0.46f * sideBand[2] * steering[2] +
+        0.20f * diffuseRight * ambienceSteer;
+
+    const float center =
+        0.45f * midBand[0] + 0.70710678f * midBand[1] +
+        0.50f * midBand[2];
+    const float monoLow = 0.5f * (adaptiveLowL_ + adaptiveLowR_);
+    adaptiveLfeState_ += alphaLfe * (monoLow - adaptiveLfeState_);
+
+    // Preserve the original stereo image at the front. The center and rear
+    // channels carry extracted center/width cues rather than copies of FL/FR.
+    fl[i] = 0.92f * left + 0.06f * midBand[1];
+    fr[i] = 0.92f * right + 0.06f * midBand[1];
+    fc[i] = center;
+    lfe[i] = 0.28f * adaptiveLfeState_;
+    sl[i] = rearLeft;
+    sr[i] = rearRight;
+  }
+}
+
+
+void SpdifEncoder::ApplyDsuUpmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Public DSU material describes frequency-domain, perceptually spaced,
+  // independently steered bands. This implementation approximates that
+  // architecture with a low-latency complementary IIR filterbank: eight
+  // logarithmically spaced crossovers create nine independently analysed bands.
+  // It deliberately avoids using Dolby's undisclosed coefficients or code.
+  constexpr std::array<float, 8> kCrossovers{
+      90.0f, 180.0f, 360.0f, 720.0f, 1440.0f, 2880.0f, 5760.0f, 11520.0f};
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.055f * sampleRate_));
+  const float alphaSteer = 1.0f - std::exp(-1.0f / (0.035f * sampleRate_));
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+    std::array<float, 9> bandL{};
+    std::array<float, 9> bandR{};
+
+    for (std::size_t x = 0; x < kCrossovers.size(); ++x)
+    {
+      const float alpha = 1.0f - std::exp(-2.0f * kPi * kCrossovers[x] / sampleRate_);
+      const float previousL = dsuLowL_[x];
+      const float previousR = dsuLowR_[x];
+      dsuLowL_[x] += alpha * (left - dsuLowL_[x]);
+      dsuLowR_[x] += alpha * (right - dsuLowR_[x]);
+      bandL[x] = dsuLowL_[x] - previousL;
+      bandR[x] = dsuLowR_[x] - previousR;
+    }
+    // Re-form exact complementary bands from adjacent low-pass outputs.
+    bandL[0] = dsuLowL_[0];
+    bandR[0] = dsuLowR_[0];
+    for (std::size_t x = 1; x < kCrossovers.size(); ++x)
+    {
+      bandL[x] = dsuLowL_[x] - dsuLowL_[x - 1];
+      bandR[x] = dsuLowR_[x] - dsuLowR_[x - 1];
+    }
+    bandL[8] = left - dsuLowL_[7];
+    bandR[8] = right - dsuLowR_[7];
+
+    float center = 0.0f;
+    float rearLeft = 0.0f;
+    float rearRight = 0.0f;
+    float diffuseInput = 0.0f;
+    float overallAmbience = 0.0f;
+    float lowForLfe = 0.0f;
+
+    for (std::size_t band = 0; band < bandL.size(); ++band)
+    {
+      const float l = bandL[band];
+      const float r = bandR[band];
+      const float mid = 0.5f * (l + r);
+      const float side = 0.5f * (l - r);
+
+      dsuEnergyL_[band] += alphaEnergy * (l * l - dsuEnergyL_[band]);
+      dsuEnergyR_[band] += alphaEnergy * (r * r - dsuEnergyR_[band]);
+      dsuCross_[band] += alphaEnergy * (l * r - dsuCross_[band]);
+      dsuMidEnergy_[band] += alphaEnergy * (mid * mid - dsuMidEnergy_[band]);
+      dsuSideEnergy_[band] += alphaEnergy * (side * side - dsuSideEnergy_[band]);
+
+      const float denominator = std::sqrt(std::max(
+          1.0e-12f, dsuEnergyL_[band] * dsuEnergyR_[band]));
+      const float correlation = std::clamp(dsuCross_[band] / denominator, -1.0f, 1.0f);
+      const float balance = std::clamp(
+          std::fabs(dsuEnergyL_[band] - dsuEnergyR_[band]) /
+          (dsuEnergyL_[band] + dsuEnergyR_[band] + 1.0e-12f), 0.0f, 1.0f);
+      const float width = std::sqrt(std::clamp(
+          dsuSideEnergy_[band] /
+          (dsuMidEnergy_[band] + dsuSideEnergy_[band] + 1.0e-12f), 0.0f, 1.0f));
+
+      const float envelope = std::sqrt(dsuEnergyL_[band] + dsuEnergyR_[band] + 1.0e-12f);
+      const float crest = std::clamp(std::sqrt(l * l + r * r) / (envelope + 1.0e-6f),
+                                     0.0f, 4.0f);
+      dsuTransient_[band] += 0.12f * (crest - dsuTransient_[band]);
+      const float transientGuard = std::clamp(
+          1.0f - 0.12f * std::max(0.0f, dsuTransient_[band] - 1.0f), 0.55f, 1.0f);
+
+      // Per-band steering: coherent, centered material is anchored to the
+      // front center; wide and anti-correlated material is preferentially
+      // expanded into the rear field. Hard-panned content remains front-biased.
+      const float centered = std::clamp((correlation - 0.05f) / 0.95f, 0.0f, 1.0f) *
+                             (1.0f - 0.82f * balance);
+      const float rearSteer = std::clamp(
+          0.06f + 0.70f * width + 0.28f * std::max(0.0f, -correlation) -
+          0.24f * balance, 0.0f, 0.90f) * transientGuard;
+      dsuSteer_[band] += alphaSteer * (rearSteer - dsuSteer_[band]);
+
+      center += mid * (0.48f * centered);
+      rearLeft += (0.46f * side + 0.16f * mid) * dsuSteer_[band];
+      rearRight += (-0.46f * side + 0.16f * mid) * dsuSteer_[band];
+      diffuseInput += mid * (0.12f + 0.22f * dsuSteer_[band]);
+      overallAmbience = std::max(overallAmbience, dsuSteer_[band]);
+      if (band < 2)
+        lowForLfe += mid * (band == 0 ? 0.72f : 0.28f);
+    }
+
+    const float diffuseLeft =
+        dsuDiffusers_[1].Process(dsuDiffusers_[0].Process(diffuseInput));
+    const float diffuseRight =
+        dsuDiffusers_[3].Process(dsuDiffusers_[2].Process(diffuseInput));
+    rearLeft += 0.20f * diffuseLeft * overallAmbience;
+    rearRight += 0.20f * diffuseRight * overallAmbience;
+
+    dsuLfeState_ += alphaLfe * (lowForLfe - dsuLfeState_);
+    // Keep the original stereo front image intact; the additional channels
+    // are matrix-derived supplements, not replacements for the source pair.
+    fc[i] = center;
+    lfe[i] = 0.22f * dsuLfeState_;
+    sl[i] = std::clamp(rearLeft, -0.95f, 0.95f);
+    sr[i] = std::clamp(rearRight, -0.95f, 0.95f);
+  }
+}
+
+void SpdifEncoder::ApplyAuroMaticUpmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Auro's public engine white paper says the source channels are kept intact
+  // and adaptively placed in a recording-like 3D environment. Auro-Matic Pro
+  // also publicly describes early-reflection patterns and content presets.
+  // This 5.1 adaptation keeps FL/FR bit-identical and adds a medium-strength
+  // early-reflection/diffuse field to the horizontal surround pair. It cannot
+  // synthesize real height channels inside a six-channel AC-3/DTS 5.1 carrier.
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.080f * sampleRate_));
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+  const float reflectionStrength = 0.62f; // Medium-style default; no proprietary preset coefficients.
+
+  const std::size_t tap7 = static_cast<std::size_t>(sampleRate_ * 0.0073f);
+  const std::size_t tap13 = static_cast<std::size_t>(sampleRate_ * 0.0131f);
+  const std::size_t tap21 = static_cast<std::size_t>(sampleRate_ * 0.0217f);
+  const std::size_t tap32 = static_cast<std::size_t>(sampleRate_ * 0.0329f);
+  const std::size_t tap45 = static_cast<std::size_t>(sampleRate_ * 0.0451f);
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+    const float mid = 0.5f * (left + right);
+    const float side = 0.5f * (left - right);
+
+    const float midPower = mid * mid;
+    const float sidePower = side * side;
+    auroEnergyMid_ += alphaEnergy * (midPower - auroEnergyMid_);
+    auroEnergySide_ += alphaEnergy * (sidePower - auroEnergySide_);
+    const float width = std::sqrt(std::clamp(
+        auroEnergySide_ / (auroEnergyMid_ + auroEnergySide_ + 1.0e-12f), 0.0f, 1.0f));
+    const float totalEnv = std::sqrt(auroEnergyMid_ + auroEnergySide_ + 1.0e-12f);
+    const float crest = std::clamp(std::sqrt(midPower + sidePower) /
+                                   (totalEnv + 1.0e-6f), 0.0f, 4.0f);
+    const float transientGuard = std::clamp(1.0f - 0.10f * std::max(0.0f, crest - 1.0f),
+                                            0.62f, 1.0f);
+    const float roomGain = reflectionStrength *
+        std::clamp(0.42f + 0.36f * width, 0.35f, 0.88f) * transientGuard;
+
+    auroDelayL_.Push(left);
+    auroDelayR_.Push(right);
+    const float earlyLeft =
+        0.38f * auroDelayL_.Read(tap7) +
+        0.24f * auroDelayR_.Read(tap13) +
+        0.20f * auroDelayL_.Read(tap21) +
+        0.10f * auroDelayR_.Read(tap32) +
+        0.08f * auroDelayL_.Read(tap45);
+    const float earlyRight =
+        0.38f * auroDelayR_.Read(tap7) +
+        0.24f * auroDelayL_.Read(tap13) +
+        0.20f * auroDelayR_.Read(tap21) +
+        0.10f * auroDelayL_.Read(tap32) +
+        0.08f * auroDelayR_.Read(tap45);
+
+    const float diffuseInput = 0.66f * mid + 0.34f * side;
+    const float diffuseLeft =
+        auroDiffusers_[1].Process(auroDiffusers_[0].Process(diffuseInput));
+    const float diffuseRight =
+        auroDiffusers_[3].Process(auroDiffusers_[2].Process(diffuseInput));
+
+    // The center generator is intentionally conservative. It adds a stable
+    // center image without subtracting or steering the original FL/FR program.
+    const float centerCue = std::clamp(
+        auroEnergyMid_ / (auroEnergyMid_ + auroEnergySide_ + 1.0e-12f),
+        0.0f, 1.0f);
+    fc[i] = 0.38f * mid * centerCue;
+    sl[i] = std::clamp(roomGain * (0.64f * earlyLeft + 0.22f * diffuseLeft +
+                                   0.10f * side), -0.90f, 0.90f);
+    sr[i] = std::clamp(roomGain * (0.64f * earlyRight + 0.22f * diffuseRight -
+                                   0.10f * side), -0.90f, 0.90f);
+
+    auroLfeState_ += alphaLfe * (mid - auroLfeState_);
+    lfe[i] = 0.20f * auroLfeState_;
+  }
+}
+
+void SpdifEncoder::ApplyProLogic2Upmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Public PLII-related patents describe adaptive steering from L/R/C/S power
+  // estimates, center-width/dimension/panorama controls, delayed surround paths,
+  // and surround low-pass filtering around 7 kHz. This is a new implementation
+  // of those published principles, not Dolby's licensed decoder or coefficients.
+  constexpr std::array<float, 5> kCrossovers{250.0f, 600.0f, 1500.0f, 3500.0f, 7000.0f};
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.045f * sampleRate_));
+  const float alphaSteer = 1.0f - std::exp(-1.0f / (0.020f * sampleRate_));
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+  const float alphaSurround = 1.0f - std::exp(-2.0f * kPi * 7000.0f / sampleRate_);
+  const std::size_t surroundDelay = static_cast<std::size_t>(sampleRate_ * 0.010f);
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+    std::array<float, 6> bandL{};
+    std::array<float, 6> bandR{};
+
+    for (std::size_t x = 0; x < kCrossovers.size(); ++x)
+    {
+      const float alpha = 1.0f - std::exp(-2.0f * kPi * kCrossovers[x] / sampleRate_);
+      pl2LowL_[x] += alpha * (left - pl2LowL_[x]);
+      pl2LowR_[x] += alpha * (right - pl2LowR_[x]);
+    }
+    bandL[0] = pl2LowL_[0];
+    bandR[0] = pl2LowR_[0];
+    for (std::size_t x = 1; x < kCrossovers.size(); ++x)
+    {
+      bandL[x] = pl2LowL_[x] - pl2LowL_[x - 1];
+      bandR[x] = pl2LowR_[x] - pl2LowR_[x - 1];
+    }
+    bandL[5] = left - pl2LowL_[4];
+    bandR[5] = right - pl2LowR_[4];
+
+    float center = 0.0f;
+    float surroundLeft = 0.0f;
+    float surroundRight = 0.0f;
+    float lfeInput = 0.0f;
+
+    for (std::size_t band = 0; band < bandL.size(); ++band)
+    {
+      const float l = bandL[band];
+      const float r = bandR[band];
+      const float mid = 0.5f * (l + r);
+      const float side = 0.5f * (l - r);
+
+      pl2EnergyL_[band] += alphaEnergy * (l * l - pl2EnergyL_[band]);
+      pl2EnergyR_[band] += alphaEnergy * (r * r - pl2EnergyR_[band]);
+      pl2Cross_[band] += alphaEnergy * (l * r - pl2Cross_[band]);
+      pl2MidEnergy_[band] += alphaEnergy * (mid * mid - pl2MidEnergy_[band]);
+      pl2SideEnergy_[band] += alphaEnergy * (side * side - pl2SideEnergy_[band]);
+
+      const float balance = std::clamp(
+          std::fabs(pl2EnergyL_[band] - pl2EnergyR_[band]) /
+          (pl2EnergyL_[band] + pl2EnergyR_[band] + 1.0e-12f), 0.0f, 1.0f);
+      const float midEnergy = pl2MidEnergy_[band];
+      const float sideEnergy = pl2SideEnergy_[band];
+      const float direction = (midEnergy - sideEnergy) /
+                              (midEnergy + sideEnergy + 1.0e-12f);
+      const float correlation = std::clamp(
+          pl2Cross_[band] /
+          std::sqrt(std::max(1.0e-12f, pl2EnergyL_[band] * pl2EnergyR_[band])),
+          -1.0f, 1.0f);
+      const float frontDominance = std::clamp((direction - 0.10f) / 0.90f, 0.0f, 1.0f);
+      const float rearDominance = std::clamp((-direction + 0.08f) / 0.92f, 0.0f, 1.0f);
+      const float centerGain = frontDominance * std::clamp(
+          (correlation + 0.15f) / 1.15f, 0.0f, 1.0f) * (1.0f - 0.88f * balance);
+      const float width = std::sqrt(std::clamp(
+          sideEnergy / (midEnergy + sideEnergy + 1.0e-12f), 0.0f, 1.0f));
+      const float rearGain = std::clamp(
+          0.12f + rearDominance * (0.72f - 0.22f * balance) +
+          0.18f * std::max(0.0f, -correlation) + 0.10f * width,
+          0.0f, 0.92f);
+      pl2Steer_[band] += alphaSteer * (rearGain - pl2Steer_[band]);
+
+      center += mid * (0.70710678f * centerGain);
+      surroundLeft += (0.76f * side + 0.08f * mid) * pl2Steer_[band];
+      surroundRight += (-0.76f * side + 0.08f * mid) * pl2Steer_[band];
+      if (band < 2)
+        lfeInput += mid * (band == 0 ? 0.75f : 0.25f);
+    }
+
+    // PLII-style surrounds are delayed and band-limited before L/R diffusion.
+    pl2SurroundLowL_ += alphaSurround * (surroundLeft - pl2SurroundLowL_);
+    pl2SurroundLowR_ += alphaSurround * (surroundRight - pl2SurroundLowR_);
+    pl2DelayL_.Push(pl2SurroundLowL_);
+    pl2DelayR_.Push(pl2SurroundLowR_);
+    const float delayedLeft = pl2DelayL_.Read(surroundDelay);
+    const float delayedRight = pl2DelayR_.Read(surroundDelay);
+    const float diffuseLeft = pl2Diffusers_[1].Process(
+        pl2Diffusers_[0].Process(0.5f * (delayedLeft + delayedRight)));
+    const float diffuseRight = pl2Diffusers_[3].Process(
+        pl2Diffusers_[2].Process(0.5f * (delayedLeft + delayedRight)));
+
+    fc[i] = center;
+    sl[i] = std::clamp(0.70f * delayedLeft + 0.22f * diffuseLeft, -0.90f, 0.90f);
+    sr[i] = std::clamp(0.70f * delayedRight + 0.22f * diffuseRight, -0.90f, 0.90f);
+    pl2LfeState_ += alphaLfe * (lfeInput - pl2LfeState_);
+    lfe[i] = 0.22f * pl2LfeState_;
+  }
+}
+
+void SpdifEncoder::ApplySelectedSteeredUpmix(AVFrame* target)
+{
+  switch (upmixMode_)
+  {
+    case Upmix::DsuNative51: ApplyDsuUpmix(target); break;
+    case Upmix::AuroMaticNative51: ApplyAuroMaticUpmix(target); break;
+    case Upmix::ProLogic2Native51: ApplyProLogic2Upmix(target); break;
+    default: ApplyAdaptiveMatrixUpmix(target); break;
+  }
+}
+
+void SpdifEncoder::ResetSteeredUpmixState()
+{
+  adaptiveLowL_ = adaptiveLowR_ = 0.0f;
+  adaptiveUpperL_ = adaptiveUpperR_ = 0.0f;
+  adaptiveLfeState_ = 0.0f;
+  adaptiveEnergyL_.fill(0.0f);
+  adaptiveEnergyR_.fill(0.0f);
+  adaptiveCross_.fill(0.0f);
+  adaptiveMidEnergy_.fill(0.0f);
+  adaptiveSideEnergy_.fill(0.0f);
+  adaptiveSteer_.fill(0.0f);
+  for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
+
+  dsuLowL_.fill(0.0f);
+  dsuLowR_.fill(0.0f);
+  dsuEnergyL_.fill(0.0f);
+  dsuEnergyR_.fill(0.0f);
+  dsuCross_.fill(0.0f);
+  dsuMidEnergy_.fill(0.0f);
+  dsuSideEnergy_.fill(0.0f);
+  dsuSteer_.fill(0.0f);
+  dsuTransient_.fill(0.0f);
+  dsuLfeState_ = 0.0f;
+  for (auto& diffuser : dsuDiffusers_) diffuser.Reset();
+
+  auroDelayL_.Reset();
+  auroDelayR_.Reset();
+  auroEnergyMid_ = auroEnergySide_ = auroLfeState_ = 0.0f;
+  for (auto& diffuser : auroDiffusers_) diffuser.Reset();
+
+  pl2LowL_.fill(0.0f);
+  pl2LowR_.fill(0.0f);
+  pl2EnergyL_.fill(0.0f);
+  pl2EnergyR_.fill(0.0f);
+  pl2Cross_.fill(0.0f);
+  pl2MidEnergy_.fill(0.0f);
+  pl2SideEnergy_.fill(0.0f);
+  pl2Steer_.fill(0.0f);
+  pl2DelayL_.Reset();
+  pl2DelayR_.Reset();
+  pl2LfeState_ = 0.0f;
+  pl2SurroundLowL_ = pl2SurroundLowR_ = 0.0f;
+  for (auto& diffuser : pl2Diffusers_) diffuser.Reset();
 }
 
 void SpdifEncoder::ApplySpeakerLayoutFoldDown(AVFrame* target)
@@ -236,6 +786,44 @@ bool SpdifEncoder::Init(const Params& p)
   inSampleFmt_ = p.inSampleFmt;
   sampleRate_ = p.sampleRate;
   nextPts_ = 0;
+  adaptiveDiffusers_[0].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0031), 8, 256);
+  adaptiveDiffusers_[1].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0042), 8, 256);
+  adaptiveDiffusers_[2].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0036), 8, 256);
+  adaptiveDiffusers_[3].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0047), 8, 256);
+  adaptiveDiffusers_[0].coefficient = 0.58f;
+  adaptiveDiffusers_[1].coefficient = 0.63f;
+  adaptiveDiffusers_[2].coefficient = -0.57f;
+  adaptiveDiffusers_[3].coefficient = -0.61f;
+  for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
+
+  for (std::size_t i = 0; i < dsuDiffusers_.size(); ++i)
+  {
+    dsuDiffusers_[i].delay = std::clamp<std::size_t>(
+        static_cast<std::size_t>(sampleRate_ * (0.0027f + 0.0008f * i)), 8, 256);
+    dsuDiffusers_[i].coefficient = (i < 2) ? (0.56f + 0.035f * i)
+                                           : (-0.55f - 0.03f * (i - 2));
+    dsuDiffusers_[i].Reset();
+  }
+  for (std::size_t i = 0; i < auroDiffusers_.size(); ++i)
+  {
+    auroDiffusers_[i].delay = std::clamp<std::size_t>(
+        static_cast<std::size_t>(sampleRate_ * (0.0034f + 0.0009f * i)), 8, 256);
+    auroDiffusers_[i].coefficient = (i < 2) ? (0.60f + 0.025f * i)
+                                            : (-0.58f - 0.025f * (i - 2));
+    auroDiffusers_[i].Reset();
+  }
+  for (std::size_t i = 0; i < pl2Diffusers_.size(); ++i)
+  {
+    pl2Diffusers_[i].delay = std::clamp<std::size_t>(
+        static_cast<std::size_t>(sampleRate_ * (0.0029f + 0.0011f * i)), 8, 256);
+    pl2Diffusers_[i].coefficient = (i < 2) ? (0.57f + 0.03f * i)
+                                           : (-0.56f - 0.03f * (i - 2));
+    pl2Diffusers_[i].Reset();
+  }
 
   useDts_ = (p.codec == Codec::DTS);
   const AVCodecID codecId = useDts_ ? AV_CODEC_ID_DTS : AV_CODEC_ID_AC3;
@@ -331,11 +919,25 @@ bool SpdifEncoder::Init(const Params& p)
   const bool isTimeDomain = (p.upmix == Upmix::TimeDomain ||
                              p.upmix == Upmix::TimeDomainNative51);
   const bool isFfmpegNative51 = (p.upmix == Upmix::FfmpegSurroundNative51);
+  const bool isAdaptiveMatrixNative51 = (p.upmix == Upmix::AdaptiveMatrixNative51);
+  const bool isDsuNative51 = (p.upmix == Upmix::DsuNative51);
+  const bool isAuroMaticNative51 = (p.upmix == Upmix::AuroMaticNative51);
+  const bool isProLogic2Native51 = (p.upmix == Upmix::ProLogic2Native51);
+  const bool isSteeredUpmixer = (isAdaptiveMatrixNative51 || isDsuNative51 ||
+                                 isAuroMaticNative51 || isProLogic2Native51);
   const bool wantUpmix = (p.upmix != Upmix::Off && !dualStereo_ && !isTimeDomain);
   alwaysUpmix_ = (p.upmix == Upmix::Always || p.upmix == Upmix::AlwaysFront);
   timeDomain_ = isTimeDomain;
-  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51);
+  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 ||
+                          isFfmpegNative51 || isSteeredUpmixer);
   ffmpegSurroundNative51_ = isFfmpegNative51;
+  adaptiveMatrixNative51_ = isAdaptiveMatrixNative51;
+  dsuNative51_ = isDsuNative51;
+  auroMaticNative51_ = isAuroMaticNative51;
+  proLogic2Native51_ = isProLogic2Native51;
+  steeredUpmixer_ = isSteeredUpmixer;
+  adaptiveMatrixActive_ = false;
+  adaptiveMatrixNativeBypassed_ = false;
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
@@ -343,13 +945,14 @@ bool SpdifEncoder::Init(const Params& p)
   const bool speakerLayoutAwareMode =
       p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
       p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51 ||
-      p.upmix == Upmix::DualStereo;
+      isSteeredUpmixer || p.upmix == Upmix::DualStereo;
   foldDownCenterToFront_ = p.foldDownCenterToFront && speakerLayoutAwareMode;
   foldDownLfeToFront_ = foldDownCenterToFront_ && p.foldDownLfeToFront;
   speakerFoldDownActive_ = false;
   speakerLayoutUpmixActive_ = false;
   lfeFilterState_ = 0.0f;
-  useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2);
+  useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2 &&
+                !isSteeredUpmixer);
   dynamicUpmix_ = (wantUpmix && inLayout_.nb_channels > 2);
 
   if (useFilter_)
@@ -362,7 +965,7 @@ bool SpdifEncoder::Init(const Params& p)
       av_channel_layout_uninit(&filterInLayout_);
     }
   }
-  if (dynamicUpmix_)
+  if (dynamicUpmix_ && !isSteeredUpmixer)
   {
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     av_channel_layout_copy(&filterInLayout_, &stereo);
@@ -467,6 +1070,14 @@ void SpdifEncoder::Close()
   timeDomain_ = false;
   timeDomainNative51_ = false;
   ffmpegSurroundNative51_ = false;
+  adaptiveMatrixNative51_ = false;
+  dsuNative51_ = false;
+  auroMaticNative51_ = false;
+  proLogic2Native51_ = false;
+  steeredUpmixer_ = false;
+  adaptiveMatrixActive_ = false;
+  adaptiveMatrixNativeBypassed_ = false;
+  ResetSteeredUpmixState();
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
@@ -713,6 +1324,81 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     usedUpmixFilter = true;
     haveProcessedChunk = true;
   }
+  else if (steeredUpmixer_ && dynamicUpmix_)
+  {
+    // Same strict Native 5.1 detector and 250 ms centerless-layout transition
+    // as the FFmpeg Native 5.1 mode. Only the stereo upmix calculator differs.
+    bool hasDiscreteActivity = false;
+    const bool nativeAutoMode =
+        timeDomainNative51_ && foldDownCenterToFront_ &&
+        inLayout_.nb_channels > 2;
+    bool stereoSource = false;
+
+    if (nativeAutoMode)
+    {
+      constexpr double kNativeEnterRms = 0.0001;  // -80 dBFS
+      constexpr double kNativeExitRms = 0.00005;  // -86 dBFS
+      constexpr int kQuietReturnMs = 250;
+      const double detectionThreshold =
+          timeDomainNativeLocked_ ? kNativeExitRms : kNativeEnterRms;
+      const bool stereoFrontPairActive = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          detectionThreshold, false, true);
+
+      if (!timeDomainNativeLocked_)
+      {
+        if (hasDiscreteActivity)
+        {
+          timeDomainNativeLocked_ = true;
+          timeDomainNativeQuietFrames_ = 0;
+        }
+      }
+      else if (hasDiscreteActivity)
+      {
+        timeDomainNativeQuietFrames_ = 0;
+      }
+      else
+      {
+        timeDomainNativeQuietFrames_ = std::min(
+            sampleRate_ * kQuietReturnMs / 1000,
+            timeDomainNativeQuietFrames_ + inputFrames);
+        if (timeDomainNativeQuietFrames_ >= sampleRate_ * kQuietReturnMs / 1000)
+        {
+          timeDomainNativeLocked_ = false;
+          timeDomainNativeQuietFrames_ = 0;
+        }
+      }
+      stereoSource = !timeDomainNativeLocked_ && stereoFrontPairActive;
+    }
+    else
+    {
+      stereoSource = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          timeDomainNative51_ ? 0.0001 : 0.0005);
+    }
+
+    if (!convertDirect(swr_)) return -1;
+    if (!stereoSource)
+    {
+      if (!adaptiveMatrixNativeBypassed_)
+      {
+        // Drop old decorrelator history when switching back to native 5.1,
+        // so no frozen pre-bypass ambience leaks into the next stereo program.
+        ResetSteeredUpmixState();
+      }
+      adaptiveMatrixNativeBypassed_ = (hasDiscreteActivity || inLayout_.nb_channels > 2);
+      adaptiveMatrixActive_ = false;
+      if (foldDownCenterToFront_)
+        foldDownNativeChannels = true;
+    }
+    else
+    {
+      adaptiveMatrixNativeBypassed_ = false;
+      ApplySelectedSteeredUpmix(chunkFrame_);
+      adaptiveMatrixActive_ = true;
+    }
+    haveProcessedChunk = true;
+  }
   else if (ffmpegSurroundNative51_ && dynamicUpmix_)
   {
     // This mode reuses the Native 5.1 detector/routing policy, but sends stereo
@@ -885,6 +1571,14 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       if (!convertDirect(swr_)) return -1;
       haveProcessedChunk = true;
     }
+  }
+  else if (steeredUpmixer_)
+  {
+    if (!convertDirect(swr_)) return -1;
+    adaptiveMatrixNativeBypassed_ = false;
+    ApplySelectedSteeredUpmix(chunkFrame_);
+    adaptiveMatrixActive_ = true;
+    haveProcessedChunk = true;
   }
   else if (timeDomain_)
   {
@@ -1081,8 +1775,8 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   // FFT-based Dynamic/Always Surround creates Center and LFE while constructing 5.1.
   // Centerless layouts omit synthetic Center. 4.1 retains generated LFE, while 4.0
   // omits it as well (the original stereo remains intact in FL/FR).
-  if (usedUpmixFilter && foldDownCenterToFront_ &&
-      codecCtx_->ch_layout.nb_channels >= 6)
+  if ((usedUpmixFilter || (steeredUpmixer_ && adaptiveMatrixActive_)) &&
+      foldDownCenterToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
   {
     std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
     if (foldDownLfeToFront_)

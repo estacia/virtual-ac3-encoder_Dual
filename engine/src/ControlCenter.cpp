@@ -97,7 +97,7 @@ int g_ac3Bitrate = 0; // 0=640k, 1=448k
 int g_latencyPreset = 2; // 0=Extreme, 1=Fast, 2=Balanced, 3=Safe, 4=Relaxed
 int g_safeFrames = 128;
 bool g_useCustomSafeFrames = false;
-int g_upmixMode = 0; // 0=Dynamic, 6=Dual Stereo, 7=Off, 8=Time-domain Matrix, 9=Matrix + Native 5.1, 10=FFmpeg surround + Native 5.1
+int g_upmixMode = 0; // 0=Dynamic; 11=Adaptive Matrix; 12=DSU-style; 13=Auro-Matic-style; 14=Pro Logic II-style
 int g_speakerLayout = 2; // 0=5.1, 1=4.1 (no Center), 2=4.0 (no Center/Sub)
 bool g_loopback = true;
 bool g_outAutoSpdif = true;
@@ -451,8 +451,11 @@ void SaveConfiguration(int reloadId = 0) {
     else
         cfg.erase("safe");
 
-    const char* upmixes[] = {"dynamic", "front", "3.0", "2.1", "always", "always_front", "dual_stereo", "off", "time_domain", "time_domain_51", "ffmpeg_surround_native51"};
-    cfg["upmix"] = upmixes[std::clamp(g_upmixMode, 0, 10)];
+    const char* upmixes[] = {"dynamic", "front", "3.0", "2.1", "always", "always_front",
+                             "dual_stereo", "off", "time_domain", "time_domain_51",
+                             "ffmpeg_surround_native51", "adaptive_matrix_native51",
+                             "dsu_native51", "auro_matic_native51", "prologic2_native51"};
+    cfg["upmix"] = upmixes[std::clamp(g_upmixMode, 0, 14)];
     const char* speakerLayouts[] = {"5.1", "4.1", "4.0"};
     cfg["speaker_layout"] = speakerLayouts[std::clamp(g_speakerLayout, 0, 2)];
 
@@ -524,7 +527,11 @@ void LoadConfiguration() {
     }
 
     const std::string up = cfg["upmix"];
-    if (up == "ffmpeg_surround_native51" || up == "ffmpeg_surround_51" || up == "ffmpeg_native51") g_upmixMode = 10;
+    if (up == "prologic2_native51" || up == "pro_logic_ii_native51" || up == "plii_native51") g_upmixMode = 14;
+    else if (up == "auro_matic_native51" || up == "auromatic_native51" || up == "auro_matic") g_upmixMode = 13;
+    else if (up == "dsu_native51" || up == "dolby_surround_native51" || up == "dsu") g_upmixMode = 12;
+    else if (up == "adaptive_matrix_native51" || up == "adaptive_surround_native51" || up == "plii_matrix_native51") g_upmixMode = 11;
+    else if (up == "ffmpeg_surround_native51" || up == "ffmpeg_surround_51" || up == "ffmpeg_native51") g_upmixMode = 10;
     else if (up == "time_domain_51" || up == "time_domain_native51" || up == "time_domain_untouched") g_upmixMode = 9;
     else if (up == "time_domain" || up == "matrix" || up == "low_latency") g_upmixMode = 8;
     else if (up == "off") g_upmixMode = 7;
@@ -1375,6 +1382,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::TextDisabled("Upmix routing: %s",
                 g_upmixMode==8?"Time-domain Matrix":g_upmixMode==9?"Matrix + Native 5.1":
                 g_upmixMode==10?"FFmpeg surround + Native 5.1":
+                g_upmixMode==11?"Adaptive Matrix + Native 5.1":
+                g_upmixMode==12?"DSU-style multiband":
+                g_upmixMode==13?"Auro-Matic-style ambience":
+                g_upmixMode==14?"Pro Logic II-style matrix":
                 g_upmixMode==7?"Off":"Dynamic / selected mode");
             ImGui::EndChild();
             ImGui::SameLine(0.0f,gap);
@@ -1515,6 +1526,18 @@ if (DrawSectionCollapsingHeader(ControlIcon::Pulse, "실시간 진단 정보")) 
                     case 12: filterLabel = "FFmpeg surround 업믹스 적용 중 (5.1 입력의 스테레오 감지)"; break;
                     case 13: filterLabel = "FFmpeg surround 필터 준비 중"; break;
                     case 14: filterLabel = "네이티브 5.1 유지 (FFmpeg surround 우회)"; break;
+                    case 15: filterLabel = "적응형 다중 대역 서라운드 업믹스 (스테레오 입력)"; break;
+                    case 16: filterLabel = "적응형 다중 대역 서라운드 업믹스 (5.1 입력의 스테레오 감지)"; break;
+                    case 17: filterLabel = "네이티브 5.1 유지 (적응형 업믹서 우회)"; break;
+                    case 18: filterLabel = "DSU 방식 다중 대역 스티어링 (스테레오 입력)"; break;
+                    case 19: filterLabel = "DSU 방식 다중 대역 스티어링 (5.1 입력의 스테레오 감지)"; break;
+                    case 20: filterLabel = "네이티브 5.1 유지 (DSU 방식 업믹서 우회)"; break;
+                    case 21: filterLabel = "Auro-Matic 방식 적응형 초기반사 공간화 (스테레오 입력)"; break;
+                    case 22: filterLabel = "Auro-Matic 방식 적응형 공간화 (5.1 입력의 스테레오 감지)"; break;
+                    case 23: filterLabel = "네이티브 5.1 유지 (Auro-Matic 방식 업믹서 우회)"; break;
+                    case 24: filterLabel = "Pro Logic II 방식 방향성 매트릭스 (스테레오 입력)"; break;
+                    case 25: filterLabel = "Pro Logic II 방식 방향성 매트릭스 (5.1 입력의 스테레오 감지)"; break;
+                    case 26: filterLabel = "네이티브 5.1 유지 (Pro Logic II 방식 업믹서 우회)"; break;
                     default: break;
                 }
                 ImGui::TextWrapped("업믹스 처리: %s", filterLabel);
@@ -1698,7 +1721,11 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
                 "끔 (스테레오 2.0)",
                 "타임 도메인 매트릭스 (5.1)",
                 "매트릭스 + 네이티브 5.1 유지",
-                "FFmpeg surround + 네이티브 5.1 유지"
+                "FFmpeg surround + 네이티브 5.1 유지",
+                "적응형 다중 대역 매트릭스 + 네이티브 5.1 유지",
+                "Dolby Surround Upmixer 방식 (DSU 다중 대역) + 네이티브 5.1 유지",
+                "Auro-Matic 방식 (초기반사·공간 적응) + 네이티브 5.1 유지",
+                "Dolby Pro Logic II 방식 (방향성 매트릭스) + 네이티브 5.1 유지"
             };
             if (ImGui::Combo("스테레오 업믹스", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
                 TriggerApplySettings();
@@ -1709,10 +1736,20 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
                 ImGui::TextWrapped("센터 없는 4.0 / 4.1 구성을 지원합니다. 원본 센터·LFE·서라운드 신호를 우선 보존하고, 250 ms 동안 신호가 없으면 스테레오 매트릭스 업믹스를 재개합니다.");
             else if (g_upmixMode == 10)
                 ImGui::TextWrapped("기존 매트릭스 + 네이티브 5.1 모드와 동일한 채널 감지·보호·4.1/4.0 라우팅을 사용하며, 스테레오 업믹스 계산만 FFmpeg surround 필터로 처리합니다. 네이티브 5.1 채널은 필터를 우회합니다.");
+            else if (g_upmixMode == 11)
+                ImGui::TextWrapped("기존 3대역 적응형 매트릭스 모드입니다. 좌우 상관도와 폭을 추적해 후방 확산을 생성합니다.");
+            else if (g_upmixMode == 12)
+                ImGui::TextWrapped("공개된 Dolby DSU 설계 원리인 지각 기반 다중 대역 독립 스티어링을 참고합니다. 8개 크로스오버로 만든 9개 대역의 상관도·폭·팬·트랜지언트를 따로 분석합니다. 다만 Dolby의 비공개 FFT 구현/계수와 동일한 정식 DSU는 아닙니다.");
+            else if (g_upmixMode == 13)
+                ImGui::TextWrapped("원본 전면 L/R은 그대로 유지하면서 적응형 초기 반사와 확산 음장을 서라운드에 추가합니다. Auro-Matic의 공개된 공간 적응 원리를 5.1 수평 채널에 맞춘 독자 구현이며, AC-3/DTS 5.1에는 실제 높이 채널이 없습니다.");
+            else if (g_upmixMode == 14)
+                ImGui::TextWrapped("좌우/센터/서라운드 방향성 파워를 대역별로 추적하는 매트릭스 스티어링, 10ms 서라운드 지연, 7kHz 서라운드 대역 제한을 사용합니다. Pro Logic II의 공개 동작 원리를 참고한 독자 구현이며 정식 Dolby 디코더는 아닙니다.");
             else if (g_upmixMode == 0)
                 ImGui::TextWrapped("입력 신호를 자동으로 판별합니다. 스테레오는 서라운드로 확장하고, 원본 5.1 채널은 유지합니다.");
 
-            if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9 || g_upmixMode == 10) {
+            if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 ||
+                g_upmixMode == 9 || g_upmixMode == 10 || g_upmixMode == 11 ||
+                g_upmixMode == 12 || g_upmixMode == 13 || g_upmixMode == 14) {
                 const char* speakerLayouts[] = {
                     "5.1 (센터 + 서브우퍼)",
                     "4.1 (센터 없음 · 서브우퍼 사용)",
