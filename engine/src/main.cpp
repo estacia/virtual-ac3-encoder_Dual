@@ -440,6 +440,8 @@ int main(int argc, char** argv)
         pp.foldDownLfeToFront = (c.speakerLayout == "4.0");
         if (c.upmix == "dual_stereo" || c.upmix == "dual-stereo" || c.upmix == "copy")
           pp.upmix = SpdifEncoder::Upmix::DualStereo;
+        else if (c.upmix == "adaptive_matrix_native51" || c.upmix == "adaptive_surround_native51" || c.upmix == "plii_matrix_native51")
+          pp.upmix = SpdifEncoder::Upmix::AdaptiveMatrixNative51;
         else if (c.upmix == "ffmpeg_surround_native51" || c.upmix == "ffmpeg_surround_51" || c.upmix == "ffmpeg_native51")
           pp.upmix = SpdifEncoder::Upmix::FfmpegSurroundNative51;
         else if (c.upmix == "time_domain_51" || c.upmix == "time_domain_native51" || c.upmix == "time_domain_untouched")
