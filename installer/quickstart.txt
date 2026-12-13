@@ -1,4 +1,4 @@
-Dolby Control Center - Quick Start
+Project 5.1 - Quick Start
 ==================================
 
 What it does: captures your PC's stereo or 5.1 surround audio, encodes it in real time to
@@ -12,7 +12,7 @@ Requirements
        https://vb-audio.com/Cable/
    After installing, open Windows Sound settings:
      - Set "CABLE Input (VB-Audio Virtual Cable)" as your DEFAULT playback device.
-     - Dolby Control Center uses WASAPI Loopback by default to capture the CABLE Input
+     - Project 5.1 uses WASAPI Loopback by default to capture the CABLE Input
        playback endpoint. Keep Loopback enabled when using the included render-only WaveRT
        Virtual 5.1 driver; that driver has no recording endpoint.
      - For a real recording endpoint such as VB-CABLE "CABLE Output", you may disable
@@ -25,7 +25,7 @@ Requirements
 
 How it runs
 -----------
-Dolby Control Center auto-starts minimized to the system tray at logon and supervises
+Project 5.1 auto-starts minimized to the system tray at logon and supervises
 the real-time audio engine (engine.exe). Double-click the tray icon to open the Control
 Center and adjust:
   - Encoder Mode: DTS 5.1, Dolby Digital 5.1 (AC3), or PCM Stereo 2.0
@@ -41,4 +41,4 @@ Handy CLI commands (open a terminal in this folder)
        engine.exe --probe     show which outputs accept AC3/DTS passthrough
        engine.exe --version
 
-Project: https://github.com/PatalJunior/virtual-ac3-encoder
+Project: https://github.com/estacia/virtual-ac3-encoder_Dual
