@@ -46,6 +46,14 @@ void SpdifEncoder::GetChannelLevels(float outPeaks[6], float outRms[6]) const
 
 SpdifEncoder::FilterStatus SpdifEncoder::GetFilterStatus() const
 {
+  if (adaptiveMatrixNative51_)
+  {
+    if (adaptiveMatrixNativeBypassed_)
+      return FilterStatus::AdaptiveSurroundNativeBypass;
+    return inLayout_.nb_channels > 2
+        ? FilterStatus::AdaptiveSurroundDynamicStereo
+        : FilterStatus::AdaptiveSurroundStereo;
+  }
   if (ffmpegSurroundNative51_)
   {
     if (!dynamicUpmix_)
@@ -90,6 +98,8 @@ uint32_t SpdifEncoder::FilterFifoFrames() const
 
 uint32_t SpdifEncoder::FilterFifoTargetFrames() const
 {
+  if (adaptiveMatrixNative51_)
+    return 0;
   if (!useFilter_ && !dynamicUpmix_)
     return 0;
   const int minimum = std::max(framesPerPacket_, surroundHopFrames_);
@@ -98,6 +108,8 @@ uint32_t SpdifEncoder::FilterFifoTargetFrames() const
 
 uint32_t SpdifEncoder::FilterHopFrames() const
 {
+  if (adaptiveMatrixNative51_)
+    return 0;
   return (useFilter_ || dynamicUpmix_)
       ? static_cast<uint32_t>(surroundHopFrames_) : 0;
 }
@@ -139,6 +151,137 @@ void SpdifEncoder::ApplyTimeDomainUpmix(AVFrame* target)
     sr[i] = -side * kMinus3dB;
     lfeFilterState_ += alpha * (mid - lfeFilterState_);
     lfe[i] = lfeFilterState_ * 0.31622777f;
+  }
+}
+
+void SpdifEncoder::ApplyAdaptiveMatrixUpmix(AVFrame* target)
+{
+  if (!target || !target->extended_data || !codecCtx_ ||
+      codecCtx_->ch_layout.nb_channels < 6 || sampleRate_ <= 0)
+    return;
+
+  float* fl = reinterpret_cast<float*>(target->extended_data[0]);
+  float* fr = reinterpret_cast<float*>(target->extended_data[1]);
+  float* fc = reinterpret_cast<float*>(target->extended_data[2]);
+  float* lfe = reinterpret_cast<float*>(target->extended_data[3]);
+  float* sl = reinterpret_cast<float*>(target->extended_data[4]);
+  float* sr = reinterpret_cast<float*>(target->extended_data[5]);
+  if (!fl || !fr || !fc || !lfe || !sl || !sr)
+    return;
+
+  // Three complementary bands are formed with first-order low-pass crossovers:
+  // <220 Hz, 220 Hz-3.2 kHz, and >3.2 kHz. Smoothed per-band energy/correlation
+  // drives the steering matrix, so routing does not jump with individual samples.
+  constexpr float kPi = 3.14159265358979323846f;
+  const float alphaLow = 1.0f - std::exp(-2.0f * kPi * 220.0f / sampleRate_);
+  const float alphaUpper = 1.0f - std::exp(-2.0f * kPi * 3200.0f / sampleRate_);
+  const float alphaLfe = 1.0f - std::exp(-2.0f * kPi * 120.0f / sampleRate_);
+  const float alphaEnergy = 1.0f - std::exp(-1.0f / (0.045f * sampleRate_));
+  const float alphaSteer = 1.0f - std::exp(-1.0f / (0.025f * sampleRate_));
+
+  for (int i = 0; i < target->nb_samples; ++i)
+  {
+    const float left = fl[i];
+    const float right = fr[i];
+
+    adaptiveLowL_ += alphaLow * (left - adaptiveLowL_);
+    adaptiveLowR_ += alphaLow * (right - adaptiveLowR_);
+    adaptiveUpperL_ += alphaUpper * (left - adaptiveUpperL_);
+    adaptiveUpperR_ += alphaUpper * (right - adaptiveUpperR_);
+
+    const float leftBand[3] = {
+      adaptiveLowL_,
+      adaptiveUpperL_ - adaptiveLowL_,
+      left - adaptiveUpperL_
+    };
+    const float rightBand[3] = {
+      adaptiveLowR_,
+      adaptiveUpperR_ - adaptiveLowR_,
+      right - adaptiveUpperR_
+    };
+    float midBand[3]{};
+    float sideBand[3]{};
+    float steering[3]{};
+
+    for (int band = 0; band < 3; ++band)
+    {
+      const float l = leftBand[band];
+      const float r = rightBand[band];
+      const float mid = 0.5f * (l + r);
+      const float side = 0.5f * (l - r);
+      midBand[band] = mid;
+      sideBand[band] = side;
+
+      adaptiveEnergyL_[band] += alphaEnergy * (l * l - adaptiveEnergyL_[band]);
+      adaptiveEnergyR_[band] += alphaEnergy * (r * r - adaptiveEnergyR_[band]);
+      adaptiveCross_[band] += alphaEnergy *
+          (l * r - adaptiveCross_[band]);
+      adaptiveMidEnergy_[band] += alphaEnergy *
+          (mid * mid - adaptiveMidEnergy_[band]);
+      adaptiveSideEnergy_[band] += alphaEnergy *
+          (side * side - adaptiveSideEnergy_[band]);
+
+      const float denominator =
+          std::sqrt(std::max(1.0e-12f,
+              adaptiveEnergyL_[band] * adaptiveEnergyR_[band]));
+      const float correlation = std::clamp(
+          adaptiveCross_[band] / denominator, -1.0f, 1.0f);
+      const float balance = std::clamp(
+          std::fabs(adaptiveEnergyL_[band] - adaptiveEnergyR_[band]) /
+          (adaptiveEnergyL_[band] + adaptiveEnergyR_[band] + 1.0e-12f),
+          0.0f, 1.0f);
+      const float width = std::sqrt(std::clamp(
+          adaptiveSideEnergy_[band] /
+          (adaptiveMidEnergy_[band] + adaptiveSideEnergy_[band] + 1.0e-12f),
+          0.0f, 1.0f));
+
+      // Strongly correlated mono/center material stays at the front. Wide or
+      // anti-correlated material is steered to the rear, while hard-panned
+      // material is kept predominantly on its original front side.
+      const float antiPhaseCue = std::max(0.0f, -correlation);
+      const float rawSteer = std::clamp(
+          width * (0.82f + 0.18f * antiPhaseCue) * (1.0f - 0.93f * balance),
+          0.0f, 0.98f);
+      adaptiveSteer_[band] += alphaSteer * (rawSteer - adaptiveSteer_[band]);
+      steering[band] = adaptiveSteer_[band];
+    }
+
+    // Schroeder-style all-pass decorrelation is applied only to the diffuse
+    // mid/high ambience sent to the rear pair. It creates distinct rear
+    // waveforms without a block FFT or a fixed look-ahead buffer.
+    const float diffuseInput =
+        0.72f * midBand[1] + 0.28f * midBand[2] + 0.10f * midBand[0];
+    const float diffuseLeft =
+        adaptiveDiffusers_[1].Process(adaptiveDiffusers_[0].Process(diffuseInput));
+    const float diffuseRight =
+        adaptiveDiffusers_[3].Process(adaptiveDiffusers_[2].Process(diffuseInput));
+    const float ambienceSteer = std::max(steering[1], steering[2]);
+
+    const float rearLeft =
+        0.22f * sideBand[0] * steering[0] +
+        0.58f * sideBand[1] * steering[1] +
+        0.46f * sideBand[2] * steering[2] +
+        0.20f * diffuseLeft * ambienceSteer;
+    const float rearRight =
+       -0.22f * sideBand[0] * steering[0] -
+        0.58f * sideBand[1] * steering[1] -
+        0.46f * sideBand[2] * steering[2] +
+        0.20f * diffuseRight * ambienceSteer;
+
+    const float center =
+        0.45f * midBand[0] + 0.70710678f * midBand[1] +
+        0.50f * midBand[2];
+    const float monoLow = 0.5f * (adaptiveLowL_ + adaptiveLowR_);
+    adaptiveLfeState_ += alphaLfe * (monoLow - adaptiveLfeState_);
+
+    // Preserve the original stereo image at the front. The center and rear
+    // channels carry extracted center/width cues rather than copies of FL/FR.
+    fl[i] = 0.92f * left + 0.06f * midBand[1];
+    fr[i] = 0.92f * right + 0.06f * midBand[1];
+    fc[i] = center;
+    lfe[i] = 0.28f * adaptiveLfeState_;
+    sl[i] = rearLeft;
+    sr[i] = rearRight;
   }
 }
 
@@ -236,6 +379,19 @@ bool SpdifEncoder::Init(const Params& p)
   inSampleFmt_ = p.inSampleFmt;
   sampleRate_ = p.sampleRate;
   nextPts_ = 0;
+  adaptiveDiffusers_[0].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0031), 8, 256);
+  adaptiveDiffusers_[1].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0042), 8, 256);
+  adaptiveDiffusers_[2].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0036), 8, 256);
+  adaptiveDiffusers_[3].delay = std::clamp<std::size_t>(
+      static_cast<std::size_t>(sampleRate_ * 0.0047), 8, 256);
+  adaptiveDiffusers_[0].coefficient = 0.58f;
+  adaptiveDiffusers_[1].coefficient = 0.63f;
+  adaptiveDiffusers_[2].coefficient = -0.57f;
+  adaptiveDiffusers_[3].coefficient = -0.61f;
+  for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
 
   useDts_ = (p.codec == Codec::DTS);
   const AVCodecID codecId = useDts_ ? AV_CODEC_ID_DTS : AV_CODEC_ID_AC3;
@@ -331,11 +487,16 @@ bool SpdifEncoder::Init(const Params& p)
   const bool isTimeDomain = (p.upmix == Upmix::TimeDomain ||
                              p.upmix == Upmix::TimeDomainNative51);
   const bool isFfmpegNative51 = (p.upmix == Upmix::FfmpegSurroundNative51);
+  const bool isAdaptiveMatrixNative51 = (p.upmix == Upmix::AdaptiveMatrixNative51);
   const bool wantUpmix = (p.upmix != Upmix::Off && !dualStereo_ && !isTimeDomain);
   alwaysUpmix_ = (p.upmix == Upmix::Always || p.upmix == Upmix::AlwaysFront);
   timeDomain_ = isTimeDomain;
-  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51);
+  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 ||
+                          isFfmpegNative51 || isAdaptiveMatrixNative51);
   ffmpegSurroundNative51_ = isFfmpegNative51;
+  adaptiveMatrixNative51_ = isAdaptiveMatrixNative51;
+  adaptiveMatrixActive_ = false;
+  adaptiveMatrixNativeBypassed_ = false;
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
@@ -343,13 +504,14 @@ bool SpdifEncoder::Init(const Params& p)
   const bool speakerLayoutAwareMode =
       p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
       p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51 ||
-      p.upmix == Upmix::DualStereo;
+      isAdaptiveMatrixNative51 || p.upmix == Upmix::DualStereo;
   foldDownCenterToFront_ = p.foldDownCenterToFront && speakerLayoutAwareMode;
   foldDownLfeToFront_ = foldDownCenterToFront_ && p.foldDownLfeToFront;
   speakerFoldDownActive_ = false;
   speakerLayoutUpmixActive_ = false;
   lfeFilterState_ = 0.0f;
-  useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2);
+  useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2 &&
+                !isAdaptiveMatrixNative51);
   dynamicUpmix_ = (wantUpmix && inLayout_.nb_channels > 2);
 
   if (useFilter_)
@@ -362,7 +524,7 @@ bool SpdifEncoder::Init(const Params& p)
       av_channel_layout_uninit(&filterInLayout_);
     }
   }
-  if (dynamicUpmix_)
+  if (dynamicUpmix_ && !isAdaptiveMatrixNative51)
   {
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     av_channel_layout_copy(&filterInLayout_, &stereo);
@@ -467,6 +629,19 @@ void SpdifEncoder::Close()
   timeDomain_ = false;
   timeDomainNative51_ = false;
   ffmpegSurroundNative51_ = false;
+  adaptiveMatrixNative51_ = false;
+  adaptiveMatrixActive_ = false;
+  adaptiveMatrixNativeBypassed_ = false;
+  adaptiveLowL_ = adaptiveLowR_ = 0.0f;
+  adaptiveUpperL_ = adaptiveUpperR_ = 0.0f;
+  adaptiveLfeState_ = 0.0f;
+  adaptiveEnergyL_.fill(0.0f);
+  adaptiveEnergyR_.fill(0.0f);
+  adaptiveCross_.fill(0.0f);
+  adaptiveMidEnergy_.fill(0.0f);
+  adaptiveSideEnergy_.fill(0.0f);
+  adaptiveSteer_.fill(0.0f);
+  for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
@@ -713,6 +888,75 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     usedUpmixFilter = true;
     haveProcessedChunk = true;
   }
+  else if (adaptiveMatrixNative51_ && dynamicUpmix_)
+  {
+    // Same strict Native 5.1 detector and 250 ms centerless-layout transition
+    // as the FFmpeg Native 5.1 mode. Only the stereo upmix calculator differs.
+    bool hasDiscreteActivity = false;
+    const bool nativeAutoMode =
+        timeDomainNative51_ && foldDownCenterToFront_ &&
+        inLayout_.nb_channels > 2;
+    bool stereoSource = false;
+
+    if (nativeAutoMode)
+    {
+      constexpr double kNativeEnterRms = 0.0001;  // -80 dBFS
+      constexpr double kNativeExitRms = 0.00005;  // -86 dBFS
+      constexpr int kQuietReturnMs = 250;
+      const double detectionThreshold =
+          timeDomainNativeLocked_ ? kNativeExitRms : kNativeEnterRms;
+      const bool stereoFrontPairActive = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          detectionThreshold, false, true);
+
+      if (!timeDomainNativeLocked_)
+      {
+        if (hasDiscreteActivity)
+        {
+          timeDomainNativeLocked_ = true;
+          timeDomainNativeQuietFrames_ = 0;
+        }
+      }
+      else if (hasDiscreteActivity)
+      {
+        timeDomainNativeQuietFrames_ = 0;
+      }
+      else
+      {
+        timeDomainNativeQuietFrames_ = std::min(
+            sampleRate_ * kQuietReturnMs / 1000,
+            timeDomainNativeQuietFrames_ + inputFrames);
+        if (timeDomainNativeQuietFrames_ >= sampleRate_ * kQuietReturnMs / 1000)
+        {
+          timeDomainNativeLocked_ = false;
+          timeDomainNativeQuietFrames_ = 0;
+        }
+      }
+      stereoSource = !timeDomainNativeLocked_ && stereoFrontPairActive;
+    }
+    else
+    {
+      stereoSource = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          timeDomainNative51_ ? 0.0001 : 0.0005);
+    }
+
+    if (!convertDirect(swr_)) return -1;
+    if (!stereoSource)
+    {
+      adaptiveMatrixNativeBypassed_ = hasDiscreteActivity || inLayout_.nb_channels > 2;
+      adaptiveMatrixActive_ = false;
+      if (foldDownCenterToFront_)
+        foldDownNativeChannels = true;
+    }
+    else
+    {
+      adaptiveMatrixNativeBypassed_ = false;
+      ApplyAdaptiveMatrixUpmix(chunkFrame_);
+      adaptiveMatrixActive_ = true;
+    }
+    haveProcessedChunk = true;
+  }
   else if (ffmpegSurroundNative51_ && dynamicUpmix_)
   {
     // This mode reuses the Native 5.1 detector/routing policy, but sends stereo
@@ -885,6 +1129,14 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       if (!convertDirect(swr_)) return -1;
       haveProcessedChunk = true;
     }
+  }
+  else if (adaptiveMatrixNative51_)
+  {
+    if (!convertDirect(swr_)) return -1;
+    adaptiveMatrixNativeBypassed_ = false;
+    ApplyAdaptiveMatrixUpmix(chunkFrame_);
+    adaptiveMatrixActive_ = true;
+    haveProcessedChunk = true;
   }
   else if (timeDomain_)
   {
@@ -1081,8 +1333,8 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   // FFT-based Dynamic/Always Surround creates Center and LFE while constructing 5.1.
   // Centerless layouts omit synthetic Center. 4.1 retains generated LFE, while 4.0
   // omits it as well (the original stereo remains intact in FL/FR).
-  if (usedUpmixFilter && foldDownCenterToFront_ &&
-      codecCtx_->ch_layout.nb_channels >= 6)
+  if ((usedUpmixFilter || (adaptiveMatrixNative51_ && adaptiveMatrixActive_)) &&
+      foldDownCenterToFront_ && codecCtx_->ch_layout.nb_channels >= 6)
   {
     std::fill_n(reinterpret_cast<float*>(chunkFrame_->extended_data[2]), inputFrames, 0.0f);
     if (foldDownLfeToFront_)
