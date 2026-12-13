@@ -98,7 +98,7 @@ uint32_t SpdifEncoder::FilterFifoFrames() const
 
 uint32_t SpdifEncoder::FilterFifoTargetFrames() const
 {
-  if (adaptiveMatrixNative51_)
+  if (steeredUpmixer_)
     return 0;
   if (!useFilter_ && !dynamicUpmix_)
     return 0;
@@ -108,7 +108,7 @@ uint32_t SpdifEncoder::FilterFifoTargetFrames() const
 
 uint32_t SpdifEncoder::FilterHopFrames() const
 {
-  if (adaptiveMatrixNative51_)
+  if (steeredUpmixer_)
     return 0;
   return (useFilter_ || dynamicUpmix_)
       ? static_cast<uint32_t>(surroundHopFrames_) : 0;
@@ -783,6 +783,31 @@ bool SpdifEncoder::Init(const Params& p)
   adaptiveDiffusers_[3].coefficient = -0.61f;
   for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
 
+  for (std::size_t i = 0; i < dsuDiffusers_.size(); ++i)
+  {
+    dsuDiffusers_[i].delay = std::clamp<std::size_t>(
+        static_cast<std::size_t>(sampleRate_ * (0.0027f + 0.0008f * i)), 8, 256);
+    dsuDiffusers_[i].coefficient = (i < 2) ? (0.56f + 0.035f * i)
+                                           : (-0.55f - 0.03f * (i - 2));
+    dsuDiffusers_[i].Reset();
+  }
+  for (std::size_t i = 0; i < auroDiffusers_.size(); ++i)
+  {
+    auroDiffusers_[i].delay = std::clamp<std::size_t>(
+        static_cast<std::size_t>(sampleRate_ * (0.0034f + 0.0009f * i)), 8, 256);
+    auroDiffusers_[i].coefficient = (i < 2) ? (0.60f + 0.025f * i)
+                                            : (-0.58f - 0.025f * (i - 2));
+    auroDiffusers_[i].Reset();
+  }
+  for (std::size_t i = 0; i < pl2Diffusers_.size(); ++i)
+  {
+    pl2Diffusers_[i].delay = std::clamp<std::size_t>(
+        static_cast<std::size_t>(sampleRate_ * (0.0029f + 0.0011f * i)), 8, 256);
+    pl2Diffusers_[i].coefficient = (i < 2) ? (0.57f + 0.03f * i)
+                                           : (-0.56f - 0.03f * (i - 2));
+    pl2Diffusers_[i].Reset();
+  }
+
   useDts_ = (p.codec == Codec::DTS);
   const AVCodecID codecId = useDts_ ? AV_CODEC_ID_DTS : AV_CODEC_ID_AC3;
   const AVCodec* codec = avcodec_find_encoder(codecId);
@@ -878,13 +903,22 @@ bool SpdifEncoder::Init(const Params& p)
                              p.upmix == Upmix::TimeDomainNative51);
   const bool isFfmpegNative51 = (p.upmix == Upmix::FfmpegSurroundNative51);
   const bool isAdaptiveMatrixNative51 = (p.upmix == Upmix::AdaptiveMatrixNative51);
+  const bool isDsuNative51 = (p.upmix == Upmix::DsuNative51);
+  const bool isAuroMaticNative51 = (p.upmix == Upmix::AuroMaticNative51);
+  const bool isProLogic2Native51 = (p.upmix == Upmix::ProLogic2Native51);
+  const bool isSteeredUpmixer = (isAdaptiveMatrixNative51 || isDsuNative51 ||
+                                 isAuroMaticNative51 || isProLogic2Native51);
   const bool wantUpmix = (p.upmix != Upmix::Off && !dualStereo_ && !isTimeDomain);
   alwaysUpmix_ = (p.upmix == Upmix::Always || p.upmix == Upmix::AlwaysFront);
   timeDomain_ = isTimeDomain;
   timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 ||
-                          isFfmpegNative51 || isAdaptiveMatrixNative51);
+                          isFfmpegNative51 || isSteeredUpmixer);
   ffmpegSurroundNative51_ = isFfmpegNative51;
   adaptiveMatrixNative51_ = isAdaptiveMatrixNative51;
+  dsuNative51_ = isDsuNative51;
+  auroMaticNative51_ = isAuroMaticNative51;
+  proLogic2Native51_ = isProLogic2Native51;
+  steeredUpmixer_ = isSteeredUpmixer;
   adaptiveMatrixActive_ = false;
   adaptiveMatrixNativeBypassed_ = false;
   timeDomainNativeLocked_ = false;
@@ -894,14 +928,14 @@ bool SpdifEncoder::Init(const Params& p)
   const bool speakerLayoutAwareMode =
       p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
       p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51 ||
-      isAdaptiveMatrixNative51 || p.upmix == Upmix::DualStereo;
+      isSteeredUpmixer || p.upmix == Upmix::DualStereo;
   foldDownCenterToFront_ = p.foldDownCenterToFront && speakerLayoutAwareMode;
   foldDownLfeToFront_ = foldDownCenterToFront_ && p.foldDownLfeToFront;
   speakerFoldDownActive_ = false;
   speakerLayoutUpmixActive_ = false;
   lfeFilterState_ = 0.0f;
   useFilter_ = (wantUpmix && inLayout_.nb_channels <= 2 &&
-                !isAdaptiveMatrixNative51);
+                !isSteeredUpmixer);
   dynamicUpmix_ = (wantUpmix && inLayout_.nb_channels > 2);
 
   if (useFilter_)
@@ -914,7 +948,7 @@ bool SpdifEncoder::Init(const Params& p)
       av_channel_layout_uninit(&filterInLayout_);
     }
   }
-  if (dynamicUpmix_ && !isAdaptiveMatrixNative51)
+  if (dynamicUpmix_ && !isSteeredUpmixer)
   {
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     av_channel_layout_copy(&filterInLayout_, &stereo);
