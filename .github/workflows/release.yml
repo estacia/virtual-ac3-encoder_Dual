@@ -163,11 +163,12 @@ jobs:
           "@
           # An earlier product history already used v1.0.0. Repoint the tag to this
           # Project 5.1 source commit and replace its legacy assets instead of failing.
-          $tagRef = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag"
-          gh api "$tagRef" *> $null
+          $tagRefGet = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag"
+          $tagRefUpdate = "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$tag"
+          gh api "$tagRefGet" *> $null
           $tagExists = ($LASTEXITCODE -eq 0)
           if ($tagExists) {
-            gh api --method PATCH "$tagRef" -f "sha=$env:GITHUB_SHA" -F "force=true"
+            gh api --method PATCH "$tagRefUpdate" -f "sha=$env:GITHUB_SHA" -F "force=true"
             if ($LASTEXITCODE -ne 0) { throw "Could not retarget existing Git tag $tag." }
 
             $oldAssets = gh release view $tag --json assets --jq '.assets[].name'
