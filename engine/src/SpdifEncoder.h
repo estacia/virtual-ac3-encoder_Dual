@@ -56,6 +56,15 @@ public:
     AdaptiveSurroundStereo = 15,
     AdaptiveSurroundDynamicStereo = 16,
     AdaptiveSurroundNativeBypass = 17,
+    DsuSurroundStereo = 18,
+    DsuSurroundDynamicStereo = 19,
+    DsuSurroundNativeBypass = 20,
+    AuroMaticStereo = 21,
+    AuroMaticDynamicStereo = 22,
+    AuroMaticNativeBypass = 23,
+    ProLogic2Stereo = 24,
+    ProLogic2DynamicStereo = 25,
+    ProLogic2NativeBypass = 26,
   };
 
   static constexpr int kSurroundFilterHopFrames = 2048;
@@ -93,7 +102,10 @@ public:
     TimeDomain,   // Center/difference-rear + one-pole LFE; auto-detects stereo in multichannel input
     TimeDomainNative51, // Matrix + native 5.1 protection with a 250 ms native-to-stereo quiet hold
     FfmpegSurroundNative51, // FFmpeg surround filter + the same native-channel protection/routing
-    AdaptiveMatrixNative51, // Multi-band adaptive steering + all-pass surround decorrelation + native 5.1 protection
+    AdaptiveMatrixNative51, // Legacy three-band adaptive matrix + native 5.1 protection
+    DsuNative51,             // DSU-inspired perceptual multiband steering + native 5.1 protection
+    AuroMaticNative51,       // Auro-Matic-inspired adaptive early-reflection field + native 5.1 protection
+    ProLogic2Native51,       // Pro Logic II-style adaptive directional matrix + native 5.1 protection
   };
 
   struct Params
@@ -157,7 +169,36 @@ private:
   void ApplyChannelGainsAndComputeLevels(AVFrame* target);
   void ApplyTimeDomainUpmix(AVFrame* target);
   void ApplyAdaptiveMatrixUpmix(AVFrame* target);
+  void ApplyDsuUpmix(AVFrame* target);
+  void ApplyAuroMaticUpmix(AVFrame* target);
+  void ApplyProLogic2Upmix(AVFrame* target);
+  void ApplySelectedSteeredUpmix(AVFrame* target);
+  void ResetSteeredUpmixState();
   void ApplySpeakerLayoutFoldDown(AVFrame* target);
+
+  struct DelayBuffer
+  {
+    std::array<float, 4096> samples{};
+    std::size_t position = 0;
+
+    void Push(float sample)
+    {
+      samples[position] = sample;
+      position = (position + 1) % samples.size();
+    }
+
+    float Read(std::size_t delayFrames) const
+    {
+      const std::size_t delay = std::clamp<std::size_t>(delayFrames, 1, samples.size() - 1);
+      return samples[(position + samples.size() - delay) % samples.size()];
+    }
+
+    void Reset()
+    {
+      samples.fill(0.0f);
+      position = 0;
+    }
+  };
 
   struct AllPassDelay
   {
@@ -216,7 +257,11 @@ private:
   bool             timeDomain_ = false;
   bool             timeDomainNative51_ = false; // strict native-channel detection
   bool             ffmpegSurroundNative51_ = false; // FFmpeg surround filter with Native 5.1 routing
-  bool             adaptiveMatrixNative51_ = false; // Multi-band adaptive matrix with Native 5.1 protection
+  bool             adaptiveMatrixNative51_ = false; // Legacy three-band adaptive matrix
+  bool             dsuNative51_ = false;
+  bool             auroMaticNative51_ = false;
+  bool             proLogic2Native51_ = false;
+  bool             steeredUpmixer_ = false; // Any low-latency custom matrix/ambience upmixer
   bool             adaptiveMatrixActive_ = false;
   bool             adaptiveMatrixNativeBypassed_ = false;
   bool             timeDomainNativeLocked_ = false; // current native route in 4.0 TimeDomainNative51
@@ -240,6 +285,47 @@ private:
   std::array<float, 3> adaptiveSideEnergy_{};
   std::array<float, 3> adaptiveSteer_{};
   std::array<AllPassDelay, 4> adaptiveDiffusers_{};
+
+  // DSU-inspired perceptual filterbank: eight logarithmically spaced crossovers
+  // create nine independently steered bands. Each band has its own power/correlation
+  // history, transient envelope and steering gain.
+  std::array<float, 8> dsuLowL_{};
+  std::array<float, 8> dsuLowR_{};
+  std::array<float, 9> dsuEnergyL_{};
+  std::array<float, 9> dsuEnergyR_{};
+  std::array<float, 9> dsuCross_{};
+  std::array<float, 9> dsuMidEnergy_{};
+  std::array<float, 9> dsuSideEnergy_{};
+  std::array<float, 9> dsuSteer_{};
+  std::array<float, 9> dsuTransient_{};
+  float dsuLfeState_ = 0.0f;
+  std::array<AllPassDelay, 4> dsuDiffusers_{};
+
+  // Auro-Matic-inspired room-field reconstruction. Original FL/FR remain intact;
+  // adaptive early reflections and diffuse energy are added to the surround pair.
+  DelayBuffer auroDelayL_{};
+  DelayBuffer auroDelayR_{};
+  std::array<AllPassDelay, 4> auroDiffusers_{};
+  float auroEnergyMid_ = 0.0f;
+  float auroEnergySide_ = 0.0f;
+  float auroLfeState_ = 0.0f;
+
+  // Pro Logic II-style directional steering with per-band dominance, a delayed
+  // band-limited surround matrix, and independent stereo-surround decorrelators.
+  std::array<float, 5> pl2LowL_{};
+  std::array<float, 5> pl2LowR_{};
+  std::array<float, 5> pl2EnergyL_{};
+  std::array<float, 5> pl2EnergyR_{};
+  std::array<float, 5> pl2Cross_{};
+  std::array<float, 5> pl2MidEnergy_{};
+  std::array<float, 5> pl2SideEnergy_{};
+  std::array<float, 5> pl2Steer_{};
+  DelayBuffer pl2DelayL_{};
+  DelayBuffer pl2DelayR_{};
+  float pl2LfeState_ = 0.0f;
+  float pl2SurroundLowL_ = 0.0f;
+  float pl2SurroundLowR_ = 0.0f;
+  std::array<AllPassDelay, 4> pl2Diffusers_{};
   AVFilterGraph*   graph_     = nullptr;
   AVFilterContext* fsrc_      = nullptr; // abuffer
   AVFilterContext* fsink_     = nullptr; // abuffersink
