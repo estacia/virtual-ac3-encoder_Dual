@@ -46,6 +46,18 @@ void SpdifEncoder::GetChannelLevels(float outPeaks[6], float outRms[6]) const
 
 SpdifEncoder::FilterStatus SpdifEncoder::GetFilterStatus() const
 {
+  if (ffmpegSurroundNative51_)
+  {
+    if (!dynamicUpmix_)
+      return useFilter_ ? FilterStatus::FfmpegSurroundStereo : FilterStatus::Disabled;
+    if (dynamicFilterBypassed_)
+      return FilterStatus::FfmpegSurroundNativeBypass;
+    if (dynamicFilterNeedsWarmup_ || !dynamicFilterPrimed_)
+      return FilterStatus::FfmpegSurroundWarming;
+    return dynamicFilterActive_
+        ? FilterStatus::FfmpegSurroundDynamicStereo
+        : FilterStatus::FfmpegSurroundWarming;
+  }
   if (speakerFoldDownActive_)
     return FilterStatus::SpeakerLayoutCenterFoldDown;
   if (speakerLayoutUpmixActive_)
@@ -318,17 +330,20 @@ bool SpdifEncoder::Init(const Params& p)
   // direct planar channel copies after the normal PCM -> 5.1 sample-format conversion.
   const bool isTimeDomain = (p.upmix == Upmix::TimeDomain ||
                              p.upmix == Upmix::TimeDomainNative51);
+  const bool isFfmpegNative51 = (p.upmix == Upmix::FfmpegSurroundNative51);
   const bool wantUpmix = (p.upmix != Upmix::Off && !dualStereo_ && !isTimeDomain);
   alwaysUpmix_ = (p.upmix == Upmix::Always || p.upmix == Upmix::AlwaysFront);
   timeDomain_ = isTimeDomain;
-  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51);
+  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51);
+  ffmpegSurroundNative51_ = isFfmpegNative51;
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
   const bool speakerLayoutAwareMode =
       p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
-      p.upmix == Upmix::TimeDomainNative51 || p.upmix == Upmix::DualStereo;
+      p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51 ||
+      p.upmix == Upmix::DualStereo;
   foldDownCenterToFront_ = p.foldDownCenterToFront && speakerLayoutAwareMode;
   foldDownLfeToFront_ = foldDownCenterToFront_ && p.foldDownLfeToFront;
   speakerFoldDownActive_ = false;
@@ -451,6 +466,7 @@ void SpdifEncoder::Close()
   useDts_ = false;
   timeDomain_ = false;
   timeDomainNative51_ = false;
+  ffmpegSurroundNative51_ = false;
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
@@ -696,6 +712,111 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     if (!readFilterChunk()) return 0;
     usedUpmixFilter = true;
     haveProcessedChunk = true;
+  }
+  else if (ffmpegSurroundNative51_ && dynamicUpmix_)
+  {
+    // This mode reuses the Native 5.1 detector/routing policy, but sends stereo
+    // material through FFmpeg's surround filter instead of ApplyTimeDomainUpmix().
+    // Native multichannel blocks continue through the direct conversion path.
+    bool hasDiscreteActivity = false;
+    const bool nativeAutoMode =
+        timeDomainNative51_ && foldDownCenterToFront_ &&
+        inLayout_.nb_channels > 2;
+    bool stereoSource = false;
+
+    if (nativeAutoMode)
+    {
+      constexpr double kNativeEnterRms = 0.0001;  // -80 dBFS
+      constexpr double kNativeExitRms = 0.00005;  // -86 dBFS
+      constexpr int kQuietReturnMs = 250;
+
+      const double detectionThreshold =
+          timeDomainNativeLocked_ ? kNativeExitRms : kNativeEnterRms;
+      const bool stereoFrontPairActive = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          detectionThreshold, false, true);
+
+      if (!timeDomainNativeLocked_)
+      {
+        if (hasDiscreteActivity)
+        {
+          timeDomainNativeLocked_ = true;
+          timeDomainNativeQuietFrames_ = 0;
+        }
+      }
+      else if (hasDiscreteActivity)
+      {
+        timeDomainNativeQuietFrames_ = 0;
+      }
+      else
+      {
+        timeDomainNativeQuietFrames_ = std::min(
+            sampleRate_ * kQuietReturnMs / 1000,
+            timeDomainNativeQuietFrames_ + inputFrames);
+        if (timeDomainNativeQuietFrames_ >= sampleRate_ * kQuietReturnMs / 1000)
+        {
+          timeDomainNativeLocked_ = false;
+          timeDomainNativeQuietFrames_ = 0;
+        }
+      }
+      stereoSource = !timeDomainNativeLocked_ && stereoFrontPairActive;
+    }
+    else
+    {
+      stereoSource = IsEffectivelyStereo(
+          in, inputFrames, &hasDiscreteActivity,
+          timeDomainNative51_ ? 0.0001 : 0.0005);
+    }
+
+    if (!stereoSource)
+    {
+      if (!dynamicFilterBypassed_)
+      {
+        av_audio_fifo_reset(fifo_);
+        dynamicFilterNeedsWarmup_ = true;
+        dynamicFilterWarmupFrames_ = surroundHopFrames_;
+        dynamicFilterPrimed_ = false;
+      }
+      dynamicFilterBypassed_ = true;
+      dynamicFilterActive_ = false;
+      if (foldDownCenterToFront_)
+        foldDownNativeChannels = true;
+    }
+    else
+    {
+      dynamicFilterBypassed_ = false;
+      ExtractStereo(in, stereoExtract_.data(), inputFrames);
+      if (!FeedFilterFrames(stereoExtract_.data(), inputFrames)) return -1;
+
+      if (dynamicFilterNeedsWarmup_)
+      {
+        dynamicFilterWarmupFrames_ = std::max(0, dynamicFilterWarmupFrames_ - inputFrames);
+        av_audio_fifo_reset(fifo_);
+        dynamicFilterPrimed_ = false;
+        if (dynamicFilterWarmupFrames_ == 0) dynamicFilterNeedsWarmup_ = false;
+      }
+      else
+      {
+        const int maxActiveFifo = std::max(inputFrames, surroundHopFrames_) + framesPerPacket_;
+        const int excess = av_audio_fifo_size(fifo_) - maxActiveFifo;
+        if (excess > 0) av_audio_fifo_drain(fifo_, excess);
+        if (av_audio_fifo_size(fifo_) >= inputFrames) dynamicFilterPrimed_ = true;
+      }
+    }
+
+    if (stereoSource && !dynamicFilterBypassed_ && !dynamicFilterNeedsWarmup_ &&
+        dynamicFilterPrimed_ && readFilterChunk())
+    {
+      dynamicFilterActive_ = true;
+      usedUpmixFilter = true;
+      haveProcessedChunk = true;
+    }
+    else
+    {
+      dynamicFilterActive_ = false;
+      if (!convertDirect(swr_)) return -1;
+      haveProcessedChunk = true;
+    }
   }
   else if (dynamicUpmix_)
   {

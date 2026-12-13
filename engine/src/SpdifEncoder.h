@@ -48,6 +48,10 @@ public:
     TimeDomainNativeBypass = 8,
     SpeakerLayoutCenterFoldDown = 9,
     SpeakerLayoutCenterlessUpmix = 10,
+    FfmpegSurroundStereo = 11,
+    FfmpegSurroundDynamicStereo = 12,
+    FfmpegSurroundWarming = 13,
+    FfmpegSurroundNativeBypass = 14,
   };
 
   static constexpr int kSurroundFilterHopFrames = 2048;
@@ -83,7 +87,8 @@ public:
     AlwaysFront,  // Forced 3.1 on all audio
     DualStereo,   // Direct stereo copy: FL->SL, FR->SR; Center/LFE silent; native 5.1 untouched
     TimeDomain,   // Center/difference-rear + one-pole LFE; auto-detects stereo in multichannel input
-    TimeDomainNative51, // 4.0: fast stereo/native switching with a 250 ms native-to-stereo quiet hold
+    TimeDomainNative51, // Matrix + native 5.1 protection with a 250 ms native-to-stereo quiet hold
+    FfmpegSurroundNative51, // FFmpeg surround filter + the same native-channel protection/routing
   };
 
   struct Params
@@ -177,6 +182,7 @@ private:
   bool             useDts_ = false;
   bool             timeDomain_ = false;
   bool             timeDomainNative51_ = false; // strict native-channel detection
+  bool             ffmpegSurroundNative51_ = false; // FFmpeg surround filter with Native 5.1 routing
   bool             timeDomainNativeLocked_ = false; // current native route in 4.0 TimeDomainNative51
   int              timeDomainNativeQuietFrames_ = 0; // continuous quiet frames before returning to matrix
   bool             timeDomainMatrixDetected_ = false;
