@@ -931,6 +931,82 @@ TEST_CASE("Time-domain Matrix + Native 5.1 Untouched: matrix still processes tru
   CHECK(rms[3] < 0.02);
 }
 
+TEST_CASE("FFmpeg surround + Native 5.1 Untouched: stereo uses FFmpeg surround filter")
+{
+  const std::vector<double> rms =
+      AntiPhaseSurroundRms(SpdifEncoder::Upmix::FfmpegSurroundNative51);
+  REQUIRE(rms.size() >= 6);
+  CHECK(rms[4] > 0.05);
+  CHECK(rms[5] > 0.05);
+
+  SpdifEncoder::Params p;
+  p.sampleRate = 48000;
+  p.inSampleFmt = AV_SAMPLE_FMT_FLT;
+  p.upmix = SpdifEncoder::Upmix::FfmpegSurroundNative51;
+  av_channel_layout_default(&p.inLayout, 2);
+  SpdifEncoder enc;
+  const bool ok = enc.Init(p);
+  av_channel_layout_uninit(&p.inLayout);
+  REQUIRE(ok);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::FfmpegSurroundStereo);
+  CHECK(enc.FilterHopFrames() > 0);
+  CHECK(enc.FilterFifoFrames() > 0);
+}
+
+TEST_CASE("FFmpeg surround + Native 5.1 Untouched: stereo in a 5.1 endpoint is filtered")
+{
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> rms = EncodeTimeDomainNative51Rms(
+      true, false, SpdifEncoder::Upmix::FfmpegSurroundNative51, 1.0f, &status);
+  REQUIRE(rms.size() >= 6);
+  CHECK(rms[0] > 0.03);
+  CHECK(rms[1] > 0.03);
+  CHECK(rms[4] > 0.03);
+  CHECK(rms[5] > 0.03);
+  CHECK(status == SpdifEncoder::FilterStatus::FfmpegSurroundDynamicStereo);
+}
+
+TEST_CASE("FFmpeg surround + Native 5.1 Untouched: native 5.1 bypasses filter unchanged")
+{
+  const std::vector<double> baseline =
+      EncodeTimeDomainNative51Rms(true, true, SpdifEncoder::Upmix::Off);
+  SpdifEncoder::FilterStatus status = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> filtered =
+      EncodeTimeDomainNative51Rms(true, true,
+          SpdifEncoder::Upmix::FfmpegSurroundNative51, 1.0f, &status);
+  REQUIRE(baseline.size() >= 6);
+  REQUIRE(filtered.size() >= 6);
+  for (int ch = 0; ch < 6; ++ch)
+    CHECK(std::fabs(filtered[static_cast<size_t>(ch)] -
+                    baseline[static_cast<size_t>(ch)]) < 0.01);
+  CHECK(status == SpdifEncoder::FilterStatus::FfmpegSurroundNativeBypass);
+}
+
+TEST_CASE("FFmpeg surround + Native 5.1 Untouched: 4.1 and 4.0 native routing is preserved")
+{
+  SpdifEncoder::FilterStatus status41 = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> layout41 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::FfmpegSurroundNative51,
+      1.0f, &status41, false, true);
+  REQUIRE(layout41.size() >= 6);
+  CHECK(layout41[2] < 0.005);  // No physical Center; folded into FL/FR.
+  CHECK(layout41[3] > 0.02);   // LFE remains discrete in 4.1.
+  CHECK(layout41[4] > 0.02);
+  CHECK(layout41[5] > 0.02);
+  CHECK(status41 == SpdifEncoder::FilterStatus::FfmpegSurroundNativeBypass);
+
+  SpdifEncoder::FilterStatus status40 = SpdifEncoder::FilterStatus::Disabled;
+  const std::vector<double> layout40 = EncodeTimeDomainNative51Rms(
+      true, true, SpdifEncoder::Upmix::FfmpegSurroundNative51,
+      1.0f, &status40, true, false);
+  REQUIRE(layout40.size() >= 6);
+  CHECK(layout40[2] < 0.005);
+  CHECK(layout40[3] < 0.005);  // No Subwoofer; LFE is folded into FL/FR.
+  CHECK(layout40[4] > 0.02);
+  CHECK(layout40[5] > 0.02);
+  CHECK(status40 == SpdifEncoder::FilterStatus::FfmpegSurroundNativeBypass);
+}
+
 TEST_CASE("Time-domain Matrix + Native 5.1 Untouched: front-only stereo on a 5.1 endpoint is matrix-upmixed")
 {
   const std::vector<double> legacy =
