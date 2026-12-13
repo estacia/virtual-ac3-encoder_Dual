@@ -733,7 +733,7 @@ bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int active
     if(page==activePage) {
         d->AddRectFilledMultiColor(a,b,IM_COL32(55,137,255,255),IM_COL32(58,83,244,255),
                                    IM_COL32(58,83,244,255),IM_COL32(55,137,255,255));
-        d->AddRect(a,b,IM_COL32(255,255,255,90),Ui(13.0f),0,Ui(1.0f));
+        d->AddRect(a,b,IM_COL32(255,255,255,90),Ui(13.0f),Ui(1.0f),0);
     } else if(hovered) {
         d->AddRectFilled(a,b,IM_COL32(230,237,251,255),Ui(13.0f));
     }

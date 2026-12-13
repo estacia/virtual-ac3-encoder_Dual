@@ -1,9 +1,9 @@
-# CLAUDE.md — virtual-ac3-encoder
+# CLAUDE.md — Project 5.1
 
 Guidance for AI agents (and humans) working in this repo.
 
 ## What this is
-A Windows 10/11 software **"Dolby Digital Live"** (a free **DTS Connect** / **SoundPusher-for-
+**Project 5.1** is a Windows 10/11 software **"Dolby Digital Live"** (a free **DTS Connect** / **SoundPusher-for-
 Windows** alternative): a virtual 5.1 audio device that accepts any multichannel PCM stream,
 encodes it to **AC3 (Dolby Digital)** in real time, wraps it as an **IEC 61937 / S-PDIF**
 bitstream, and streams it out a chosen **Toslink (optical)** output to an AV receiver — i.e. real
@@ -32,10 +32,12 @@ The real-time design (output clock = master, ring buffer, periodic latency-trim)
 ## Build & test
 **Engine** (do this first; FFmpeg dev libs are not committed):
 ```powershell
-scripts\fetch-ffmpeg.ps1          # FFmpeg 9.1.x shared dev libs → third_party/ffmpeg
+scripts\fetch-ffmpeg.ps1          # FFmpeg 9.1 LGPL shared dev libs → third_party/ffmpeg
+scripts\fetch-imgui.ps1           # Dear ImGui v1.93.1
+scripts\fetch-doctest.ps1         # doctest v2.5.3
 cmake -S engine -B engine\build -G "Visual Studio 17 2022" -A x64
 cmake --build engine\build --config Release
-ctest --test-dir engine\build -C Release --output-on-failure   # doctest unit tests
+ctest --test-dir engine\build -C Release --output-on-failure   # doctest 2.5.3 unit tests
 ```
 Offline encoder check: `scripts\make-test-wav.ps1` then
 `engine\build\Release\encode_wav.exe engine\test\test_5p1.wav out.spdif` and

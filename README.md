@@ -122,8 +122,8 @@ The Control Center uses Windows Per-Monitor V2 DPI awareness. The dashboard, typ
 
 ### 2. Install Project 5.1
 Download the latest release from **[Releases](https://github.com/estacia/virtual-ac3-encoder_Dual/releases/latest)**:
-- **`virtual-ac3-encoder-setup-x.y.z.exe`** *(Recommended)* — Per-user installer (no admin required). Installs **Project 5.1**, sets up automatic system-tray startup at Windows logon, and adds Start Menu shortcuts.
-- **`virtual-ac3-encoder-x.y.z-win64.zip`** — Portable zip; extract anywhere and run `control_center.exe` (or `engine.exe` from CLI).
+- **`project-5.1-setup-x.y.z.exe`** *(Recommended)* — Per-user installer (no admin required). Installs **Project 5.1**, sets up automatic system-tray startup at Windows logon, and adds Start Menu shortcuts.
+- **`project-5.1-x.y.z-win64.zip`** — Portable zip; extract anywhere and run `control_center.exe` (or `engine.exe` from CLI).
 
 ---
 
@@ -197,13 +197,16 @@ engine.exe --in "CABLE Output" --out-spdif --bitrate 640000 --upmix surround
 
 ## Building from Source
 
-### 1. User-Mode Engine & Project 5.1 (`engine/`)
+### 1. User-Mode Engine & Project 5.1 (engine/)
+
+Build dependencies are pinned to FFmpeg 9.1 (LGPL shared), Dear ImGui 1.93.1, and doctest 2.5.3. CI and release builds refresh and verify these versions automatically.
 Requires **Visual Studio 2022** (Desktop development with C++ workload), **CMake 3.20+**, and **PowerShell**:
 
 ```powershell
-# 1. Fetch prebuilt FFmpeg 9.1 LGPL shared dev libraries & Dear ImGui sources
-.\scripts\fetch-ffmpeg.ps1
-.\scripts\fetch-imgui.ps1
+# 1. Fetch the pinned Windows build dependencies
+.\scripts\fetch-ffmpeg.ps1       # FFmpeg 9.1 LGPL shared dev libs
+.\scripts\fetch-imgui.ps1        # Dear ImGui 1.93.1
+.\scripts\fetch-doctest.ps1      # doctest 2.5.3
 
 # 2. Configure & build Release x64 targets (ac3core, engine, control_center, encode_wav, unit_tests)
 cmake -S engine -B engine\build -G "Visual Studio 17 2022" -A x64
