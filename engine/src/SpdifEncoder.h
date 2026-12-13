@@ -13,6 +13,7 @@
 // wraps it into an IEC 61937 burst via a custom AVIO write callback.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
