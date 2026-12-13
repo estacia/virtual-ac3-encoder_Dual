@@ -944,7 +944,22 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     if (!convertDirect(swr_)) return -1;
     if (!stereoSource)
     {
-      adaptiveMatrixNativeBypassed_ = hasDiscreteActivity || inLayout_.nb_channels > 2;
+      if (!adaptiveMatrixNativeBypassed_)
+      {
+        // Drop old decorrelator history when switching back to native 5.1,
+        // so no frozen pre-bypass ambience leaks into the next stereo program.
+        adaptiveLowL_ = adaptiveLowR_ = 0.0f;
+        adaptiveUpperL_ = adaptiveUpperR_ = 0.0f;
+        adaptiveLfeState_ = 0.0f;
+        adaptiveEnergyL_.fill(0.0f);
+        adaptiveEnergyR_.fill(0.0f);
+        adaptiveCross_.fill(0.0f);
+        adaptiveMidEnergy_.fill(0.0f);
+        adaptiveSideEnergy_.fill(0.0f);
+        adaptiveSteer_.fill(0.0f);
+        for (auto& diffuser : adaptiveDiffusers_) diffuser.Reset();
+      }
+      adaptiveMatrixNativeBypassed_ = (hasDiscreteActivity || inLayout_.nb_channels > 2);
       adaptiveMatrixActive_ = false;
       if (foldDownCenterToFront_)
         foldDownNativeChannels = true;
