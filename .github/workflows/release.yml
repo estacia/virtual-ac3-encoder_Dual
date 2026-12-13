@@ -117,11 +117,22 @@ jobs:
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DSourceDir=$src" installer/virtual-ac3-encoder.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $zip = "project-5.1-${{ steps.ver.outputs.version }}-win64.zip"
+          $exe = "installer/Output/project-5.1-setup-${{ steps.ver.outputs.version }}.exe"
+          @(
+            "$( (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash )  $([IO.Path]::GetFileName($zip))"
+            "$( (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash )  $([IO.Path]::GetFileName($exe))"
+          ) | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ASCII
+
       - name: Upload artifacts (zip + installer)
         uses: actions/upload-artifact@v4
         with:
           name: project-5.1-${{ steps.ver.outputs.version }}
           path: |
+            SHA256SUMS.txt
             project-5.1-*-win64.zip
             installer/Output/project-5.1-setup-*.exe
 
@@ -150,5 +161,28 @@ jobs:
 
           FFmpeg 9.1 (LGPL) DLLs are bundled; see NOTICE.md for third-party attributions.
           "@
-          gh release create $tag --title "v$ver" --notes $notes $zip $exe
-          if ($LASTEXITCODE -ne 0) { throw "GitHub release publication failed for $tag." }
+          # An earlier product history already used v1.0.0. Repoint the tag to this
+          # Project 5.1 source commit and replace its legacy assets instead of failing.
+          $tagRef = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag"
+          gh api "$tagRef" *> $null
+          $tagExists = ($LASTEXITCODE -eq 0)
+          if ($tagExists) {
+            gh api --method PATCH "$tagRef" -f "sha=$env:GITHUB_SHA" -F "force=true"
+            if ($LASTEXITCODE -ne 0) { throw "Could not retarget existing Git tag $tag." }
+
+            $oldAssets = gh release view $tag --json assets --jq '.assets[].name'
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect existing release assets for $tag." }
+            foreach ($assetName in $oldAssets) {
+              if ($assetName) {
+                gh release delete-asset $tag $assetName --yes
+                if ($LASTEXITCODE -ne 0) { throw "Could not remove superseded release asset $assetName." }
+              }
+            }
+            gh release edit $tag --title "Project 5.1 v$ver" --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw "Could not update existing GitHub release $tag." }
+            gh release upload $tag $zip $exe SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "Could not upload Project 5.1 release assets to $tag." }
+          } else {
+            gh release create $tag --title "Project 5.1 v$ver" --notes $notes $zip $exe SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "GitHub release publication failed for $tag." }
+          }
