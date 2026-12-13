@@ -1,20 +1,11 @@
 <#
 .SYNOPSIS
-  Downloads a Windows x64 *shared* FFmpeg build (DLLs + import libs + headers) into
-  third_party/ffmpeg so the engine can link libavcodec/libavformat/libavutil/libswresample.
-
-  Uses BtbN's prebuilt FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds). LGPL shared
-  variant is sufficient: the native AC3 encoder and the spdif muxer are both included.
-
-  Result layout:
-    third_party/ffmpeg/bin      *.dll  (shipped next to the engine .exe)
-    third_party/ffmpeg/include  libav*/  headers
-    third_party/ffmpeg/lib      *.lib  (MSVC import libraries)
+  Fetches the latest stable FFmpeg 9.1 x64 LGPL shared build from BtbN.
+  Copies the runtime DLLs, headers, and MSVC import libraries to third_party/ffmpeg.
 #>
 [CmdletBinding()]
 param(
-  # Which release branch to prefer in the BtbN "latest" rolling release.
-  [string]$Prefer = 'n7.1',
+  [string]$Prefer = 'n9.1',
   [string]$Variant = 'win64-lgpl-shared',
   [string]$DestDir = (Join-Path $PSScriptRoot '..\third_party\ffmpeg')
 )
@@ -22,44 +13,56 @@ param(
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
-$DestDir = [System.IO.Path]::GetFullPath($DestDir)
+$DestDir = [IO.Path]::GetFullPath($DestDir)
 $tmp = Join-Path $env:TEMP ("ffmpeg-fetch-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
-Write-Host "Querying BtbN FFmpeg-Builds 'latest' release for a $Variant asset (prefer $Prefer)..."
-$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest' `
-  -Headers @{ 'User-Agent' = 'virtual-ac3-encoder' }
+Write-Host "Querying BtbN FFmpeg-Builds latest release for stable $Prefer ($Variant)..."
+$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest' -Headers @{ 'User-Agent' = 'Project-5.1-build' }
 
-$assets = $rel.assets | Where-Object { $_.name -like "*$Variant.zip" }
-if (-not $assets) { throw "No assets matching *$Variant.zip found in BtbN latest release." }
-
-$asset = $assets | Where-Object { $_.name -like "*$Prefer-*" } | Select-Object -First 1
-if (-not $asset) { $asset = $assets | Select-Object -First 1 }   # fall back to whatever shared build exists
-Write-Host "Selected: $($asset.name)  ($([math]::Round($asset.size/1MB,1)) MB)"
-
-$zip = Join-Path $tmp $asset.name
-Write-Host "Downloading..."
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'virtual-ac3-encoder' }
-
-Write-Host "Extracting..."
-Expand-Archive -Path $zip -DestinationPath $tmp -Force
-$inner = Get-ChildItem $tmp -Directory | Where-Object { $_.Name -like 'ffmpeg-*' } | Select-Object -First 1
-if (-not $inner) { throw "Could not find extracted ffmpeg-* folder." }
-
-# Flatten: copy bin/include/lib up into DestDir
-New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-foreach ($sub in 'bin','include','lib') {
-  $src = Join-Path $inner.FullName $sub
-  if (Test-Path $src) {
-    $dst = Join-Path $DestDir $sub
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    Copy-Item $src $dst -Recurse -Force
-  }
+$versionSuffix = ''
+if ($Prefer -match '^n(\d+\.\d+)$') {
+  $versionSuffix = "-$($Matches[1])"
+}
+$assetPattern = "*$Variant$versionSuffix.zip"
+$assets = @($release.assets | Where-Object { $_.name -like $assetPattern })
+if ($assets.Count -eq 0) {
+  throw "No BtbN asset matches '$assetPattern'. Check the stable FFmpeg branch and variant."
 }
 
-# Write a small marker recording what we fetched.
-"$($asset.name)`n$(Get-Date -Format o)" | Set-Content (Join-Path $DestDir 'FETCHED.txt')
+$asset = $assets | Where-Object { $_.name -like "*$Prefer-*" } | Select-Object -First 1
+if (-not $asset) {
+  $asset = $assets | Select-Object -First 1
+}
+Write-Host "Selected $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MiB)"
 
-Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host "Done. FFmpeg dev files are in: $DestDir"
-Get-ChildItem $DestDir | Select-Object Name | Format-Table -AutoSize
+$zip = Join-Path $tmp $asset.name
+Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'Project-5.1-build' }
+Expand-Archive -Path $zip -DestinationPath $tmp -Force
+
+$inner = Get-ChildItem -LiteralPath $tmp -Directory |
+  Where-Object { $_.Name -like 'ffmpeg-*' } |
+  Select-Object -First 1
+if (-not $inner) { throw "Could not locate the extracted ffmpeg-* directory." }
+
+New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+foreach ($sub in 'bin','include','lib') {
+  $source = Join-Path $inner.FullName $sub
+  if (-not (Test-Path -LiteralPath $source)) {
+    throw "FFmpeg asset is missing required '$sub' directory."
+  }
+  $destination = Join-Path $DestDir $sub
+  if (Test-Path -LiteralPath $destination) {
+    Remove-Item -LiteralPath $destination -Recurse -Force
+  }
+  Copy-Item -LiteralPath $source -Destination $destination -Recurse -Force
+}
+
+@(
+  "Asset=$($asset.name)"
+  "Fetched=$(Get-Date -Format o)"
+  "Variant=$Variant"
+) | Set-Content -LiteralPath (Join-Path $DestDir 'FETCHED.txt') -Encoding ASCII
+
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host "FFmpeg $Prefer LGPL shared headers, import libraries, and DLLs are ready at $DestDir."

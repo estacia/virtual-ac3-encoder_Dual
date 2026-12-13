@@ -1,4 +1,4 @@
-# Generates the shared, high-DPI Windows application icon using PowerShell + System.Drawing.
+# Generates the shared, high-DPI Project 5.1 application icon using PowerShell + System.Drawing.
 # CMake invokes this before the Win32 resource compiler compiles app.rc.
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
@@ -132,4 +132,6 @@ function Write-Vac3Icon([string]$Path) {
 $root = Split-Path -Parent $PSScriptRoot
 Write-Vac3Icon (Join-Path $root "engine\src\app.ico")
 Write-Vac3Icon (Join-Path $root "installer\app.ico")
-Write-Host "Generated shared 16/24/32/48/64/256 px application icons."
+Write-Vac3Icon (Join-Path $root "engine\src\project51.ico")
+Write-Vac3Icon (Join-Path $root "installer\project51.ico")
+Write-Host "Generated shared 16/24/32/48/64/256 px Project 5.1 icons."

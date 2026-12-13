@@ -1,9 +1,9 @@
-# CLAUDE.md — virtual-ac3-encoder
+# CLAUDE.md — Project 5.1
 
 Guidance for AI agents (and humans) working in this repo.
 
 ## What this is
-A Windows 10/11 software **"Dolby Digital Live"** (a free **DTS Connect** / **SoundPusher-for-
+**Project 5.1** is a Windows 10/11 software **"Dolby Digital Live"** (a free **DTS Connect** / **SoundPusher-for-
 Windows** alternative): a virtual 5.1 audio device that accepts any multichannel PCM stream,
 encodes it to **AC3 (Dolby Digital)** in real time, wraps it as an **IEC 61937 / S-PDIF**
 bitstream, and streams it out a chosen **Toslink (optical)** output to an AV receiver — i.e. real
@@ -32,10 +32,12 @@ The real-time design (output clock = master, ring buffer, periodic latency-trim)
 ## Build & test
 **Engine** (do this first; FFmpeg dev libs are not committed):
 ```powershell
-scripts\fetch-ffmpeg.ps1          # FFmpeg 8.x shared dev libs → third_party/ffmpeg
+scripts\fetch-ffmpeg.ps1          # FFmpeg 9.1 LGPL shared dev libs → third_party/ffmpeg
+scripts\fetch-imgui.ps1           # Dear ImGui v1.93.1
+scripts\fetch-doctest.ps1         # doctest v2.5.3
 cmake -S engine -B engine\build -G "Visual Studio 17 2022" -A x64
 cmake --build engine\build --config Release
-ctest --test-dir engine\build -C Release --output-on-failure   # doctest unit tests
+ctest --test-dir engine\build -C Release --output-on-failure   # doctest 2.5.3 unit tests
 ```
 Offline encoder check: `scripts\make-test-wav.ps1` then
 `engine\build\Release\encode_wav.exe engine\test\test_5p1.wav out.spdif` and
@@ -51,7 +53,7 @@ Offline encoder check: `scripts\make-test-wav.ps1` then
 ## Gotchas (learned the hard way — don't regress these)
 - **Modern FFmpeg API only.** Use `AVChannelLayout`, `swr_alloc_set_opts2`,
   `avcodec_send_frame`/`receive_packet`. SoundPusher's old API (`codec->channel_layout`,
-  `codec->encode2`) does NOT compile against FFmpeg 8 (avcodec-62).
+  `codec->encode2`) does NOT compile against FFmpeg 9.1 (avcodec-63).
 - **AC3 encoder needs `AV_SAMPLE_FMT_FLTP`** (planar float); swr converts to it. Sample rate must
   be 48000/44100/32000.
 - **`WasapiPassthrough::InitExclusive` must `Activate` the `IAudioClient` before
@@ -113,7 +115,7 @@ where WASAPI + a hidden console work, and needs no elevation.
 
 ## Conventions
 - C++17; `/W4` on `ac3core`. **MIT** licensed; keep MS copyright headers in `driver/`.
-- **Never commit** `third_party/` (FFmpeg, VB-CABLE, reference clones) or build output
+- Do not commit downloaded FFmpeg binaries, VB-CABLE, reference clones, or build output. Dear ImGui 1.93.1 and doctest 2.5.3 are intentionally vendored and tracked under `third_party/`.
   (`**/build/`, `**/x64/`, `*.sys/.cat/.dll/.lib/.obj`). `.gitattributes` keeps the UTF-16 `.inx`
   byte-exact — don't let it get EOL-converted.
 - Commit messages end with: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.

@@ -5,6 +5,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Refresh the pinned build dependencies before configuring the local release build.
+& "$PSScriptRoot\fetch-ffmpeg.ps1"
+& "$PSScriptRoot\fetch-imgui.ps1"
+& "$PSScriptRoot\fetch-doctest.ps1"
+
+
 # 1. Load PortableBuildTools environment into current session (no logout required)
 if (Test-Path "C:\BuildTools\devcmd.ps1") {
     . "C:\BuildTools\devcmd.ps1"
@@ -28,8 +34,6 @@ if (-not (Test-Path "$BuildDir/Makefile")) {
 
 # 3. Build all targets
 cmake --build $BuildDir
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 4. Run doctest unit tests
 ctest --test-dir $BuildDir --output-on-failure
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

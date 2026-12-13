@@ -12,6 +12,7 @@
 #include <dxgi.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <tlhelp32.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -582,7 +583,7 @@ HICON LoadAppIcon(HINSTANCE instance, int width, int height) {
         instance,MAKEINTRESOURCEW(101),IMAGE_ICON,width,height,LR_DEFAULTCOLOR));
     if(icon) return icon;
 
-    const std::wstring iconPath=g_exeDir+L"\\app.ico";
+    const std::wstring iconPath=g_exeDir+L"\\project51.ico";
     icon=reinterpret_cast<HICON>(LoadImageW(
         nullptr,iconPath.c_str(),IMAGE_ICON,width,height,LR_LOADFROMFILE|LR_DEFAULTCOLOR));
     if(icon) return icon;
@@ -599,7 +600,7 @@ void InitTrayIcon(HWND hwnd) {
     g_notifyIconData.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_notifyIconData.uCallbackMessage = WM_TRAYICON;
     g_notifyIconData.hIcon = g_hAppIconSmall ? g_hAppIconSmall : g_hAppIconBig;
-    wcscpy_s(g_notifyIconData.szTip, L"돌비 컨트롤 센터 (DTS / AC-3 5.1)");
+    wcscpy_s(g_notifyIconData.szTip, L"Project 5.1 · DTS / AC-3");
     Shell_NotifyIconW(NIM_ADD, &g_notifyIconData);
 }
 
@@ -695,14 +696,14 @@ void DrawControlIcon(ImDrawList* draw, ControlIcon icon, ImVec2 c, float size, I
     case ControlIcon::Pulse:
         line(-10,1,-6,1);line(-6,1,-3,-6);line(-3,-6,1,8);line(1,8,5,-3);line(5,-3,8,1);line(8,1,11,1);break;
     case ControlIcon::Devices:
-        draw->AddRect(ImVec2(c.x-9*s,c.y-8*s),ImVec2(c.x-1*s,c.y+8*s),color,1.8f,0,t);
-        draw->AddRect(ImVec2(c.x+3*s,c.y-8*s),ImVec2(c.x+11*s,c.y+8*s),color,1.8f,0,t);
+        draw->AddRect(ImVec2(c.x-9*s,c.y-8*s),ImVec2(c.x-1*s,c.y+8*s),color,1.8f,t,0);
+        draw->AddRect(ImVec2(c.x+3*s,c.y-8*s),ImVec2(c.x+11*s,c.y+8*s),color,1.8f,t,0);
         dot(-5,4,1.5f);dot(7,4,1.5f);line(-7,-4,-3,-4,t*.8f);line(5,-4,9,-4,t*.8f);break;
     case ControlIcon::Surround:
         line(0,0,-8,-7);line(0,0,8,-7);line(0,0,-8,7);line(0,0,8,7);
         dot(0,0,3);dot(-8,-7);dot(8,-7);dot(-8,7);dot(8,7);break;
     case ControlIcon::Speakers:
-        draw->AddRect(ImVec2(c.x-8*s,c.y-10*s),ImVec2(c.x+4*s,c.y+10*s),color,2,0,t);
+        draw->AddRect(ImVec2(c.x-8*s,c.y-10*s),ImVec2(c.x+4*s,c.y+10*s),color,2,t,0);
         draw->AddCircle(ImVec2(c.x-2*s,c.y-3*s),2*s,color,16,t);
         draw->AddCircle(ImVec2(c.x-2*s,c.y+5*s),3*s,color,16,t);
         line(7,-5,10,-2);line(10,-2,10,2);line(10,2,7,5);break;
@@ -732,7 +733,7 @@ bool DrawSidebarButton(const char* label, ControlIcon icon, int page, int active
     if(page==activePage) {
         d->AddRectFilledMultiColor(a,b,IM_COL32(55,137,255,255),IM_COL32(58,83,244,255),
                                    IM_COL32(58,83,244,255),IM_COL32(55,137,255,255));
-        d->AddRect(a,b,IM_COL32(255,255,255,90),Ui(13.0f),0,Ui(1.0f));
+        d->AddRect(a,b,IM_COL32(255,255,255,90),Ui(13.0f),Ui(1.0f),0);
     } else if(hovered) {
         d->AddRectFilled(a,b,IM_COL32(230,237,251,255),Ui(13.0f));
     }
@@ -830,7 +831,7 @@ void SetupModernAudioStyle() {
     c[ImGuiCol_Separator]=ImVec4(.86f,.89f,.94f,1);c[ImGuiCol_SeparatorHovered]=ImVec4(.60f,.68f,.84f,1);
     c[ImGuiCol_SeparatorActive]=ImVec4(.25f,.42f,.96f,1);
     c[ImGuiCol_Tab]=ImVec4(.92f,.95f,.99f,1);c[ImGuiCol_TabHovered]=ImVec4(.87f,.91f,.99f,1);
-    c[ImGuiCol_TabActive]=ImVec4(1,1,1,1);c[ImGuiCol_PlotLines]=ImVec4(.25f,.42f,.96f,1);
+    c[ImGuiCol_TabSelected]=ImVec4(1,1,1,1);c[ImGuiCol_PlotLines]=ImVec4(.25f,.42f,.96f,1);
     c[ImGuiCol_PlotHistogram]=ImVec4(.35f,.39f,.91f,1);
 }
 
@@ -1069,6 +1070,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
+    // Stable AppUserModelID aligns the EXE, tray, Start Menu, and pinned taskbar identity.
+    (void)SetCurrentProcessExplicitAppUserModelID(L"Project51.ControlCenter");
     // Per-monitor V2 DPI awareness keeps fonts and vector controls sharp on 4K displays.
     if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         SetProcessDPIAware();
@@ -1113,7 +1116,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
     // Create a temporary logical-size window on the primary monitor, then query its
     // effective per-monitor DPI before calculating the final client and frame dimensions.
     g_uiDpiScale=1.0f;
-    g_hWnd = CreateWindowW(wc.lpszClassName,L"Virtual AC-3 Encoder Dual",
+    g_hWnd = CreateWindowW(wc.lpszClassName,L"Project 5.1",
                            windowStyle,0,0,1440,920,nullptr,nullptr,wc.hInstance,nullptr);
     if(g_hWnd) {
         UINT windowDpi=GetDpiForWindow(g_hWnd);
@@ -1292,8 +1295,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                         ImVec2(brandPos.x+Ui(39.0f),brandPos.y+Ui(39.0f)),52.0f,
                         IM_COL32(57,91,238,255));
         ImGui::Dummy(ImVec2(Ui(78.0f),Ui(86.0f)));
-        ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
-        ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
+        ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Project");
+        ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"5.1");
         ImGui::TextDisabled("v%s",VAC3_VERSION);
         ImGui::Spacing();
         ImGui::Spacing();
@@ -1310,7 +1313,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
         ImGui::Separator();
         DrawStatusPill(isRunning?"Running":"Paused",
             isRunning?ImVec4(.16f,.66f,.43f,1.0f):ImVec4(.51f,.56f,.65f,1.0f));
-        ImGui::TextDisabled("Dolby Control Center");
+        ImGui::TextDisabled("Project 5.1");
         ImGui::EndChild();
 
         ImGui::SameLine(0.0f,Ui(12.0f));
@@ -1343,9 +1346,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
             ImGui::BeginChild("HomeHeroText",ImVec2(heroTextW,Ui(104.0f)),false,
                               ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar|
                               ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Virtual AC-3");
-            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Encoder Dual");
-            ImGui::TextDisabled("Dolby Control Center");
+            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"Project");
+            ImGui::TextColored(ImVec4(.12f,.16f,.25f,1.0f),"5.1");
+            ImGui::TextDisabled("Project 5.1");
             const ImVec4 statusColor=isRunning?ImVec4(.15f,.67f,.43f,1.0f):
                 (g_engineEnabled?ImVec4(.82f,.54f,.14f,1.0f):ImVec4(.50f,.55f,.63f,1.0f));
             DrawStatusPill(isRunning?"Encoding":(g_engineEnabled?"Waiting":"Stopped"),statusColor);
@@ -1838,8 +1841,8 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
             DrawControlIcon(d,ControlIcon::Brand,ImVec2(aboutPos.x+Ui(46.0f),aboutPos.y+Ui(46.0f)),
                             64.0f,IM_COL32(55,91,239,255));
             ImGui::Dummy(ImVec2(Ui(92.0f),Ui(102.0f)));
-            ImGui::Text("Virtual AC-3 Encoder Dual");
-            ImGui::TextDisabled("Dolby Control Center  ·  Version %s",VAC3_VERSION);
+            ImGui::Text("Project 5.1");
+            ImGui::TextDisabled("Version %s  ·  DTS 5.1  ·  AC-3 5.1  ·  PCM 2.0",VAC3_VERSION);
             ImGui::Separator();
             ImGui::TextWrapped("Windows real-time audio processor for Dolby Digital (AC-3), DTS, and PCM stereo output. The control center configures the WASAPI engine and monitors six-channel audio levels.");
             ImGui::EndChild();

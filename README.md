@@ -1,6 +1,6 @@
-# Dolby Control Center (`virtual-ac3-encoder`)
+# Project 5.1 (`virtual-ac3-encoder`)
 
-[![CI](https://github.com/PatalJunior/virtual-ac3-encoder/actions/workflows/ci.yml/badge.svg)](https://github.com/PatalJunior/virtual-ac3-encoder/actions/workflows/ci.yml)
+[![CI](https://github.com/estacia/virtual-ac3-encoder_Dual/actions/workflows/ci.yml/badge.svg)](https://github.com/estacia/virtual-ac3-encoder_Dual/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A real-time Windows 10/11 software implementation of **Dolby Digital Live (DDL)** and **DTS Connect** — a virtual surround audio processor and **DirectX 11 Control Center** that captures stereo or 5.1 PCM audio, encodes it in real time to **DTS 5.1**, **Dolby Digital (AC-3) 5.1**, or **PCM Stereo 2.0**, wraps it as an **IEC 61937 / S-PDIF** bitstream, and streams it over a single **Toslink optical** cable to your AV receiver or soundbar.
@@ -16,7 +16,7 @@ A real-time Windows 10/11 software implementation of **Dolby Digital Live (DDL)*
 | **Multi-Format Digital Output** | **DTS Core 5.1** (`1536 kbps` full-rate / `768 kbps` half-rate), **Dolby Digital AC-3 5.1** (`640 kbps` / `448 kbps`), and **PCM Stereo 2.0** over **Toslink Optical (S/PDIF)** or **HDMI ARC**. |
 | **Smart Multi-Layout Upmixing (`5.1` / `4.1` / `4.0` / `3.1` / `3.0` / `2.1`)** | Dynamic Surround, Time-domain Matrix, FFmpeg Surround, legacy Adaptive Matrix, **DSU-style 9-band adaptive steering**, **Auro-Matic-style adaptive early-reflection field**, **Pro Logic II-style directional matrix decoding**, Dual Stereo Copy, Front Stage, Stereo + Sub, Always Surround, or Off. The three new reference-inspired modes each retain native 5.1 protection and the shared 4.1/4.0 routing. |
 | **Upmix / Filter Diagnostics** | Reports FFT filter state, active hop size, live FIFO occupancy, adaptive-matrix routing, and whether the encoder is upmixing stereo or preserving native 5.1/7.1. Extreme uses FFmpeg's minimum 1024-sample window (512-sample hop); Time-domain Matrix bypasses FFT/FIFO entirely. |
-| **Dolby Control Center (DX11 GUI)** | Hardware-accelerated **Dear ImGui + DirectX 11** light dashboard with per-monitor DPI scaling, responsive card layout, and 60 Hz six-channel VU meters (peak hold + dB readouts), per-speaker level trims (`-60 dB` to `0 dB` + mute), live hot-reload (zero audio interruption when changing modes/trims), and system tray integration. |
+| **Project 5.1 (DX11 GUI)** | Hardware-accelerated **Dear ImGui + DirectX 11** light dashboard with per-monitor DPI scaling, responsive card layout, and 60 Hz six-channel VU meters (peak hold + dB readouts), per-speaker level trims (`-60 dB` to `0 dB` + mute), live hot-reload (zero audio interruption when changing modes/trims), and system tray integration. |
 | **5-Tier Latency Presets** | **Extreme**, **Fast**, **Balanced** (default), **Safe**, and **Relaxed** select progressively larger pre-roll cushions. AC-3 Extreme uses a 128-frame input safety cushion and a 1024-sample Surround FFT window. An optional custom SafeFrames control allows 32–1536 samples. Exclusive S/PDIF first attempts a low-latency period of at least 128 frames (~2.67 ms at 48 kHz), then retries the configured 256-frame period and finally a one-burst buffer when needed. Complete AC-3 bursts are streamed over successive render buffers, and encoding runs on a worker thread ahead of the render deadline. |
 | **128-Sample Incremental DSP** | The capture ring is consumed in **128-sample blocks** (~2.67 ms at 48 kHz). Each block is conditioned immediately and copied directly into its codec-frame staging buffer; the intermediate processed-PCM FIFO is eliminated. Only a complete codec frame (**1536 samples AC-3 / 512 samples DTS**) is passed to the codec. This overlaps DSP work with continued PCM arrival without changing AC-3 framing or IEC 61937 burst format. |
 | **Flexible Audio Capture** | Event-driven loopback capture on Windows 10 1703+ (with a short compatibility poll on older Windows); works out-of-the-box with **Secure Boot ON** via **[VB-CABLE](https://vb-audio.com/Cable/)** (WASAPI loopback or recording capture), or with the included **WDK WaveRT Virtual 5.1 Driver** (`driver/`). |
@@ -53,7 +53,7 @@ flowchart LR
         Enc -->|PCM 2.0| PCM
     end
 
-    subgraph GUI["Dolby Control Center (control_center.exe)"]
+    subgraph GUI["Project 5.1 (control_center.exe)"]
         Shm["Shared Memory Telemetry\n(6-Ch Peak & RMS Levels)"]
         Ini["Live Hot-Reload IPC\n(virtual-ac3-encoder.conf + ac3-control.ini)"]
     end
@@ -117,17 +117,17 @@ The Control Center uses Windows Per-Monitor V2 DPI awareness. The dashboard, typ
 2. Open **Windows Sound Settings (`mmsys.cpl`)**:
    - Set **CABLE Input (VB-Audio Virtual Cable)** as your **Default Playback Device**.
    - *(Optional)* Select **CABLE Input** -> **Configure** -> **5.1 Surround** (or leave as Stereo and let **Dynamic Surround 5.1** / **Front Stage 3.1** upmix automatically).
-3. Dolby Control Center uses **WASAPI Loopback** by default to capture the CABLE Input playback endpoint. Keep Loopback enabled when using the included render-only WaveRT Virtual 5.1 driver, which has no recording endpoint. For a real recording endpoint such as VB-CABLE **CABLE Output**, you can disable Loopback in the GUI; direct capture then requests a **5 ms IAudioClient3 shared-mode period** (10 ms in Safe/Relaxed presets) when supported. Windows does not allow IAudioClient3 custom-period initialization with the LOOPBACK flag.
+3. Project 5.1 uses **WASAPI Loopback** by default to capture the CABLE Input playback endpoint. Keep Loopback enabled when using the included render-only WaveRT Virtual 5.1 driver, which has no recording endpoint. For a real recording endpoint such as VB-CABLE **CABLE Output**, you can disable Loopback in the GUI; direct capture then requests a **5 ms IAudioClient3 shared-mode period** (10 ms in Safe/Relaxed presets) when supported. Windows does not allow IAudioClient3 custom-period initialization with the LOOPBACK flag.
 4. Connect your PC's **Optical (S/PDIF / Toslink)** port to your AV receiver or soundbar.
 
-### 2. Install Dolby Control Center
-Download the latest release from **[Releases](https://github.com/PatalJunior/virtual-ac3-encoder/releases/latest)**:
-- **`virtual-ac3-encoder-setup-x.y.z.exe`** *(Recommended)* — Per-user installer (no admin required). Installs **Dolby Control Center**, sets up automatic system-tray startup at Windows logon, and adds Start Menu shortcuts.
-- **`virtual-ac3-encoder-x.y.z-win64.zip`** — Portable zip; extract anywhere and run `control_center.exe` (or `engine.exe` from CLI).
+### 2. Install Project 5.1
+Download the latest release from **[Releases](https://github.com/estacia/virtual-ac3-encoder_Dual/releases/latest)**:
+- **`project-5.1-setup-x.y.z.exe`** *(Recommended)* — Per-user installer (no admin required). Installs **Project 5.1**, sets up automatic system-tray startup at Windows logon, and adds Start Menu shortcuts.
+- **`project-5.1-x.y.z-win64.zip`** — Portable zip; extract anywhere and run `control_center.exe` (or `engine.exe` from CLI).
 
 ---
 
-## Dolby Control Center Guide
+## Project 5.1 Guide
 
 ### Output Modes
 - **DTS 5.1 Surround (`1536 kbps` / `768 kbps`)**: Highest-bitrate optical surround (`512`-sample frames for ultra-low latency).
@@ -197,13 +197,16 @@ engine.exe --in "CABLE Output" --out-spdif --bitrate 640000 --upmix surround
 
 ## Building from Source
 
-### 1. User-Mode Engine & Dolby Control Center (`engine/`)
+### 1. User-Mode Engine & Project 5.1 (engine/)
+
+Build dependencies are pinned to FFmpeg 9.1 (LGPL shared), Dear ImGui 1.93.1, and doctest 2.5.3. CI and release builds refresh and verify these versions automatically.
 Requires **Visual Studio 2022** (Desktop development with C++ workload), **CMake 3.20+**, and **PowerShell**:
 
 ```powershell
-# 1. Fetch prebuilt FFmpeg 8 shared dev libraries & Dear ImGui sources
-.\scripts\fetch-ffmpeg.ps1
-.\scripts\fetch-imgui.ps1
+# 1. Fetch the pinned Windows build dependencies
+.\scripts\fetch-ffmpeg.ps1       # FFmpeg 9.1 LGPL shared dev libs
+.\scripts\fetch-imgui.ps1        # Dear ImGui 1.93.1
+.\scripts\fetch-doctest.ps1      # doctest 2.5.3
 
 # 2. Configure & build Release x64 targets (ac3core, engine, control_center, encode_wav, unit_tests)
 cmake -S engine -B engine\build -G "Visual Studio 17 2022" -A x64
