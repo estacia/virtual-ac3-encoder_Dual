@@ -315,12 +315,12 @@ private:
   // band-limited surround matrix, and independent stereo-surround decorrelators.
   std::array<float, 5> pl2LowL_{};
   std::array<float, 5> pl2LowR_{};
-  std::array<float, 5> pl2EnergyL_{};
-  std::array<float, 5> pl2EnergyR_{};
-  std::array<float, 5> pl2Cross_{};
-  std::array<float, 5> pl2MidEnergy_{};
-  std::array<float, 5> pl2SideEnergy_{};
-  std::array<float, 5> pl2Steer_{};
+  std::array<float, 6> pl2EnergyL_{};
+  std::array<float, 6> pl2EnergyR_{};
+  std::array<float, 6> pl2Cross_{};
+  std::array<float, 6> pl2MidEnergy_{};
+  std::array<float, 6> pl2SideEnergy_{};
+  std::array<float, 6> pl2Steer_{};
   DelayBuffer pl2DelayL_{};
   DelayBuffer pl2DelayR_{};
   float pl2LfeState_ = 0.0f;
