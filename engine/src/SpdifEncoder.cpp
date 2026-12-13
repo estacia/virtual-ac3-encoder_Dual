@@ -46,6 +46,18 @@ void SpdifEncoder::GetChannelLevels(float outPeaks[6], float outRms[6]) const
 
 SpdifEncoder::FilterStatus SpdifEncoder::GetFilterStatus() const
 {
+  if (ffmpegSurroundNative51_)
+  {
+    if (!dynamicUpmix_)
+      return useFilter_ ? FilterStatus::FfmpegSurroundStereo : FilterStatus::Disabled;
+    if (dynamicFilterBypassed_)
+      return FilterStatus::FfmpegSurroundNativeBypass;
+    if (dynamicFilterNeedsWarmup_ || !dynamicFilterPrimed_)
+      return FilterStatus::FfmpegSurroundWarming;
+    return dynamicFilterActive_
+        ? FilterStatus::FfmpegSurroundDynamicStereo
+        : FilterStatus::FfmpegSurroundWarming;
+  }
   if (speakerFoldDownActive_)
     return FilterStatus::SpeakerLayoutCenterFoldDown;
   if (speakerLayoutUpmixActive_)
@@ -318,17 +330,20 @@ bool SpdifEncoder::Init(const Params& p)
   // direct planar channel copies after the normal PCM -> 5.1 sample-format conversion.
   const bool isTimeDomain = (p.upmix == Upmix::TimeDomain ||
                              p.upmix == Upmix::TimeDomainNative51);
+  const bool isFfmpegNative51 = (p.upmix == Upmix::FfmpegSurroundNative51);
   const bool wantUpmix = (p.upmix != Upmix::Off && !dualStereo_ && !isTimeDomain);
   alwaysUpmix_ = (p.upmix == Upmix::Always || p.upmix == Upmix::AlwaysFront);
   timeDomain_ = isTimeDomain;
-  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51);
+  timeDomainNative51_ = (p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51);
+  ffmpegSurroundNative51_ = isFfmpegNative51;
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
   const bool speakerLayoutAwareMode =
       p.upmix == Upmix::Surround || p.upmix == Upmix::Always ||
-      p.upmix == Upmix::TimeDomainNative51 || p.upmix == Upmix::DualStereo;
+      p.upmix == Upmix::TimeDomainNative51 || isFfmpegNative51 ||
+      p.upmix == Upmix::DualStereo;
   foldDownCenterToFront_ = p.foldDownCenterToFront && speakerLayoutAwareMode;
   foldDownLfeToFront_ = foldDownCenterToFront_ && p.foldDownLfeToFront;
   speakerFoldDownActive_ = false;
@@ -451,6 +466,7 @@ void SpdifEncoder::Close()
   useDts_ = false;
   timeDomain_ = false;
   timeDomainNative51_ = false;
+  ffmpegSurroundNative51_ = false;
   timeDomainNativeLocked_ = false;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
