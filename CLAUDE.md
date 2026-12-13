@@ -115,7 +115,7 @@ where WASAPI + a hidden console work, and needs no elevation.
 
 ## Conventions
 - C++17; `/W4` on `ac3core`. **MIT** licensed; keep MS copyright headers in `driver/`.
-- **Never commit** `third_party/` (FFmpeg, VB-CABLE, reference clones) or build output
+- Do not commit downloaded FFmpeg binaries, VB-CABLE, reference clones, or build output. Dear ImGui 1.93.1 and doctest 2.5.3 are intentionally vendored and tracked under `third_party/`.
   (`**/build/`, `**/x64/`, `*.sys/.cat/.dll/.lib/.obj`). `.gitattributes` keeps the UTF-16 `.inx`
   byte-exact — don't let it get EOL-converted.
 - Commit messages end with: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.
