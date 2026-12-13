@@ -183,7 +183,7 @@ engine.exe --in "CABLE Output" --out-spdif --bitrate 640000 --upmix surround
 | `--out-spdif` | Automatically pick the first render endpoint with an `SPDIF` form factor. |
 | `--bitrate <bps>` | AC-3 bitrate (`640000` or `448000`). |
 | `--safe <frames>` | Target ring-buffer drift floor in sample frames. |
-| `--upmix <mode>` | `surround` (`5.1`), `time_domain` (low-latency matrix), `dual_stereo`, `front` (`3.1`), `3.0`, `2.1`, `always`, `always_front`, or `off`. |
+| `--upmix <mode>` | `surround` (`5.1`), `time_domain` (low-latency matrix), `time_domain_51` (matrix + native 5.1 protection), `ffmpeg_surround_native51` (FFmpeg surround filter + native 5.1 protection), `dual_stereo`, `front` (`3.1`), `3.0`, `2.1`, `always`, `always_front`, or `off`. |
 | `--config <path>` | Path to config file (defaults to `virtual-ac3-encoder.conf` next to `engine.exe`). |
 | `--hidden` / `--log <path>` | Run with hidden console window / append output to log file. |
 
