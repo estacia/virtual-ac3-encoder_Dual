@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -52,6 +53,9 @@ public:
     FfmpegSurroundDynamicStereo = 12,
     FfmpegSurroundWarming = 13,
     FfmpegSurroundNativeBypass = 14,
+    AdaptiveSurroundStereo = 15,
+    AdaptiveSurroundDynamicStereo = 16,
+    AdaptiveSurroundNativeBypass = 17,
   };
 
   static constexpr int kSurroundFilterHopFrames = 2048;
@@ -89,6 +93,7 @@ public:
     TimeDomain,   // Center/difference-rear + one-pole LFE; auto-detects stereo in multichannel input
     TimeDomainNative51, // Matrix + native 5.1 protection with a 250 ms native-to-stereo quiet hold
     FfmpegSurroundNative51, // FFmpeg surround filter + the same native-channel protection/routing
+    AdaptiveMatrixNative51, // Multi-band adaptive steering + all-pass surround decorrelation + native 5.1 protection
   };
 
   struct Params
@@ -151,7 +156,35 @@ private:
   int  EncodeFrameToBurst(uint8_t* outBuf, int outSize);
   void ApplyChannelGainsAndComputeLevels(AVFrame* target);
   void ApplyTimeDomainUpmix(AVFrame* target);
+  void ApplyAdaptiveMatrixUpmix(AVFrame* target);
   void ApplySpeakerLayoutFoldDown(AVFrame* target);
+
+  struct AllPassDelay
+  {
+    std::array<float, 257> input{};
+    std::array<float, 257> output{};
+    std::size_t position = 0;
+    std::size_t delay = 53;
+    float coefficient = 0.60f;
+
+    float Process(float sample)
+    {
+      const std::size_t read = (position + input.size() - delay) % input.size();
+      const float result = -coefficient * sample + input[read] +
+                           coefficient * output[read];
+      input[position] = sample;
+      output[position] = result;
+      position = (position + 1) % input.size();
+      return result;
+    }
+
+    void Reset()
+    {
+      input.fill(0.0f);
+      output.fill(0.0f);
+      position = 0;
+    }
+  };
 
   // Dynamic upmix helpers: detect stereo content in a multichannel stream and extract FL+FR.
   // applyNativeHold=false performs only the current-block activity measurement; the
@@ -183,6 +216,9 @@ private:
   bool             timeDomain_ = false;
   bool             timeDomainNative51_ = false; // strict native-channel detection
   bool             ffmpegSurroundNative51_ = false; // FFmpeg surround filter with Native 5.1 routing
+  bool             adaptiveMatrixNative51_ = false; // Multi-band adaptive matrix with Native 5.1 protection
+  bool             adaptiveMatrixActive_ = false;
+  bool             adaptiveMatrixNativeBypassed_ = false;
   bool             timeDomainNativeLocked_ = false; // current native route in 4.0 TimeDomainNative51
   int              timeDomainNativeQuietFrames_ = 0; // continuous quiet frames before returning to matrix
   bool             timeDomainMatrixDetected_ = false;
@@ -192,6 +228,18 @@ private:
   bool             speakerFoldDownActive_ = false;
   bool             speakerLayoutUpmixActive_ = false;
   float            lfeFilterState_ = 0.0f;
+  float            adaptiveLowL_ = 0.0f;
+  float            adaptiveLowR_ = 0.0f;
+  float            adaptiveUpperL_ = 0.0f;
+  float            adaptiveUpperR_ = 0.0f;
+  float            adaptiveLfeState_ = 0.0f;
+  std::array<float, 3> adaptiveEnergyL_{};
+  std::array<float, 3> adaptiveEnergyR_{};
+  std::array<float, 3> adaptiveCross_{};
+  std::array<float, 3> adaptiveMidEnergy_{};
+  std::array<float, 3> adaptiveSideEnergy_{};
+  std::array<float, 3> adaptiveSteer_{};
+  std::array<AllPassDelay, 4> adaptiveDiffusers_{};
   AVFilterGraph*   graph_     = nullptr;
   AVFilterContext* fsrc_      = nullptr; // abuffer
   AVFilterContext* fsink_     = nullptr; // abuffersink
