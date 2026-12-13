@@ -97,7 +97,7 @@ int g_ac3Bitrate = 0; // 0=640k, 1=448k
 int g_latencyPreset = 2; // 0=Extreme, 1=Fast, 2=Balanced, 3=Safe, 4=Relaxed
 int g_safeFrames = 128;
 bool g_useCustomSafeFrames = false;
-int g_upmixMode = 0; // 0=Dynamic, 6=Dual Stereo, 7=Off, 8=Time-domain Matrix, 9=Matrix + Native 5.1 Untouched
+int g_upmixMode = 0; // 0=Dynamic, 6=Dual Stereo, 7=Off, 8=Time-domain Matrix, 9=Matrix + Native 5.1, 10=FFmpeg surround + Native 5.1
 int g_speakerLayout = 2; // 0=5.1, 1=4.1 (no Center), 2=4.0 (no Center/Sub)
 bool g_loopback = true;
 bool g_outAutoSpdif = true;
@@ -451,8 +451,8 @@ void SaveConfiguration(int reloadId = 0) {
     else
         cfg.erase("safe");
 
-    const char* upmixes[] = {"dynamic", "front", "3.0", "2.1", "always", "always_front", "dual_stereo", "off", "time_domain", "time_domain_51"};
-    cfg["upmix"] = upmixes[std::clamp(g_upmixMode, 0, 9)];
+    const char* upmixes[] = {"dynamic", "front", "3.0", "2.1", "always", "always_front", "dual_stereo", "off", "time_domain", "time_domain_51", "ffmpeg_surround_native51"};
+    cfg["upmix"] = upmixes[std::clamp(g_upmixMode, 0, 10)];
     const char* speakerLayouts[] = {"5.1", "4.1", "4.0"};
     cfg["speaker_layout"] = speakerLayouts[std::clamp(g_speakerLayout, 0, 2)];
 
@@ -524,7 +524,8 @@ void LoadConfiguration() {
     }
 
     const std::string up = cfg["upmix"];
-    if (up == "time_domain_51" || up == "time_domain_native51" || up == "time_domain_untouched") g_upmixMode = 9;
+    if (up == "ffmpeg_surround_native51" || up == "ffmpeg_surround_51" || up == "ffmpeg_native51") g_upmixMode = 10;
+    else if (up == "time_domain_51" || up == "time_domain_native51" || up == "time_domain_untouched") g_upmixMode = 9;
     else if (up == "time_domain" || up == "matrix" || up == "low_latency") g_upmixMode = 8;
     else if (up == "off") g_upmixMode = 7;
     else if (up == "dual_stereo" || up == "dual-stereo" || up == "copy") g_upmixMode = 6;
@@ -1373,6 +1374,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
                 TriggerApplySettings();
             ImGui::TextDisabled("Upmix routing: %s",
                 g_upmixMode==8?"Time-domain Matrix":g_upmixMode==9?"Matrix + Native 5.1":
+                g_upmixMode==10?"FFmpeg surround + Native 5.1":
                 g_upmixMode==7?"Off":"Dynamic / selected mode");
             ImGui::EndChild();
             ImGui::SameLine(0.0f,gap);
@@ -1509,16 +1511,29 @@ if (DrawSectionCollapsingHeader(ControlIcon::Pulse, "실시간 진단 정보")) 
                     case 8: filterLabel = "네이티브 5.1 / 7.1 유지 (매트릭스 우회)"; break;
                     case 9: filterLabel = "센터 다운믹스 적용 중 (4.1 / 4.0 레이아웃)"; break;
                     case 10: filterLabel = "센터 없는 서라운드 업믹스 적용 중 (4.1 / 4.0 레이아웃)"; break;
+                    case 11: filterLabel = "FFmpeg surround 업믹스 적용 중 (스테레오 입력)"; break;
+                    case 12: filterLabel = "FFmpeg surround 업믹스 적용 중 (5.1 입력의 스테레오 감지)"; break;
+                    case 13: filterLabel = "FFmpeg surround 필터 준비 중"; break;
+                    case 14: filterLabel = "네이티브 5.1 유지 (FFmpeg surround 우회)"; break;
                     default: break;
                 }
                 ImGui::TextWrapped("업믹스 처리: %s", filterLabel);
                 if (filterHop > 0) {
-                    ImGui::TextWrapped("FFT 홉: %ld 프레임 (%.2f ms)  ·  FIFO: %llu / %ld 프레임 (%.2f / %.2f ms)",
-                        filterHop, 1000.0 * static_cast<double>(filterHop) / rate,
-                        filterFifo, filterTarget,
-                        1000.0 * static_cast<double>(filterFifo) / rate,
-                        1000.0 * static_cast<double>(filterTarget) / rate);
-                    ImGui::TextDisabled("FFT 홉과 FIFO는 업믹스 필터 기준이며 전체 출력 지연 시간은 아닙니다.");
+                    if (filterState >= 11 && filterState <= 14) {
+                        ImGui::TextWrapped("FFmpeg 필터 홉: %ld 프레임 (%.2f ms)  ·  FIFO: %llu / %ld 프레임 (%.2f / %.2f ms)",
+                            filterHop, 1000.0 * static_cast<double>(filterHop) / rate,
+                            filterFifo, filterTarget,
+                            1000.0 * static_cast<double>(filterFifo) / rate,
+                            1000.0 * static_cast<double>(filterTarget) / rate);
+                        ImGui::TextDisabled("FFmpeg surround 필터의 홉과 FIFO 기준이며 전체 출력 지연 시간은 아닙니다.");
+                    } else {
+                        ImGui::TextWrapped("FFT 홉: %ld 프레임 (%.2f ms)  ·  FIFO: %llu / %ld 프레임 (%.2f / %.2f ms)",
+                            filterHop, 1000.0 * static_cast<double>(filterHop) / rate,
+                            filterFifo, filterTarget,
+                            1000.0 * static_cast<double>(filterFifo) / rate,
+                            1000.0 * static_cast<double>(filterTarget) / rate);
+                        ImGui::TextDisabled("FFT 홉과 FIFO는 업믹스 필터 기준이며 전체 출력 지연 시간은 아닙니다.");
+                    }
                 }
             } else {
                 ImGui::TextDisabled("엔진 진단 정보를 기다리는 중입니다. 잠시 후 다시 확인해 주세요.");
@@ -1682,7 +1697,8 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
                 "듀얼 스테레오 복사 (전방 좌우를 후방에)",
                 "끔 (스테레오 2.0)",
                 "타임 도메인 매트릭스 (5.1)",
-                "매트릭스 + 네이티브 5.1 유지"
+                "매트릭스 + 네이티브 5.1 유지",
+                "FFmpeg surround + 네이티브 5.1 유지"
             };
             if (ImGui::Combo("스테레오 업믹스", &g_upmixMode, upmixes, IM_ARRAYSIZE(upmixes))) {
                 TriggerApplySettings();
@@ -1691,10 +1707,12 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
                 ImGui::TextWrapped("FFT와 FIFO를 사용하지 않습니다. 별도 서라운드 채널이 감지되지 않으면 스테레오를 매트릭스로 확장하고, 네이티브 멀티채널은 그대로 유지합니다.");
             else if (g_upmixMode == 9)
                 ImGui::TextWrapped("센터 없는 4.0 / 4.1 구성을 지원합니다. 원본 센터·LFE·서라운드 신호를 우선 보존하고, 250 ms 동안 신호가 없으면 스테레오 매트릭스 업믹스를 재개합니다.");
+            else if (g_upmixMode == 10)
+                ImGui::TextWrapped("기존 매트릭스 + 네이티브 5.1 모드와 동일한 채널 감지·보호·4.1/4.0 라우팅을 사용하며, 스테레오 업믹스 계산만 FFmpeg surround 필터로 처리합니다. 네이티브 5.1 채널은 필터를 우회합니다.");
             else if (g_upmixMode == 0)
                 ImGui::TextWrapped("입력 신호를 자동으로 판별합니다. 스테레오는 서라운드로 확장하고, 원본 5.1 채널은 유지합니다.");
 
-            if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9) {
+            if (g_upmixMode == 0 || g_upmixMode == 4 || g_upmixMode == 6 || g_upmixMode == 9 || g_upmixMode == 10) {
                 const char* speakerLayouts[] = {
                     "5.1 (센터 + 서브우퍼)",
                     "4.1 (센터 없음 · 서브우퍼 사용)",
