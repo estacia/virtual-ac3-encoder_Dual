@@ -161,8 +161,9 @@ jobs:
 
           FFmpeg 9.1 (LGPL) DLLs are bundled; see NOTICE.md for third-party attributions.
           "@
-          # An earlier product history already used v1.0.0. Repoint the tag to this
-          # Project 5.1 source commit and replace its legacy assets instead of failing.
+          # The repository already had a historical v1.0.0 release dated November.
+          # Recreate the release entry so Project 5.1 receives today's published_at
+          # and appears as a current release instead of inheriting the historical date.
           $tagRefGet = "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag"
           $tagRefUpdate = "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$tag"
           gh api "$tagRefGet" *> $null
@@ -171,13 +172,12 @@ jobs:
             gh api --method PATCH "$tagRefUpdate" -f "sha=$env:GITHUB_SHA" -F "force=true"
             if ($LASTEXITCODE -ne 0) { throw "Could not retarget existing Git tag $tag." }
 
-            $oldAssets = gh release view $tag --json assets --jq '.assets[].name'
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect existing release assets for $tag." }
-            foreach ($assetName in $oldAssets) {
-              if ($assetName) {
-                gh release delete-asset $tag $assetName --yes
-                if ($LASTEXITCODE -ne 0) { throw "Could not remove superseded release asset $assetName." }
-              }
+            gh release delete $tag --yes
+            if ($LASTEXITCODE -ne 0) { throw "Could not remove the historical release entry for $tag." }
+          }
+
+          gh release create $tag --title "Project 5.1 v$ver" --notes $notes $zip $exe SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release creation failed for $tag." }
             }
             gh release edit $tag --title "Project 5.1 v$ver" --notes $notes
             if ($LASTEXITCODE -ne 0) { throw "Could not update existing GitHub release $tag." }
@@ -187,3 +187,4 @@ jobs:
             gh release create $tag --title "Project 5.1 v$ver" --notes $notes $zip $exe SHA256SUMS.txt
             if ($LASTEXITCODE -ne 0) { throw "GitHub release publication failed for $tag." }
           }
+
