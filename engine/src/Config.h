@@ -62,8 +62,8 @@ struct Config
     return 1024;
   }
 
-  // Stereo->5.1 handling includes time-domain, FFmpeg surround, and adaptive matrix
-  // modes with content-aware native-channel protection.
+  // Stereo->5.1 handling includes time-domain, FFmpeg surround, legacy adaptive matrix,
+  // and DSU/Auro-Matic/Pro Logic II-inspired modes with native-channel protection.
   // Speaker layouts: 5.1 (all speakers), 4.1 (no Center; keep Sub/LFE), or 4.0 (no Center/Sub).
   // Default is 4.0 to preserve the previous application default.
   // Physical output format: "ac3" (Dolby Digital), "dts" (DTS Core), or "pcm" (stereo PCM).
