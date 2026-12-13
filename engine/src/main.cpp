@@ -297,7 +297,7 @@ int main(int argc, char** argv)
   for (int i = 1; i < argc; ++i)
     if (std::string(argv[i]) == "--version" || std::string(argv[i]) == "-v")
     {
-      std::printf("virtual-ac3-encoder %s\n", VAC3_VERSION);
+      std::printf("Project 5.1 %s\n", VAC3_VERSION);
       return 0;
     }
 

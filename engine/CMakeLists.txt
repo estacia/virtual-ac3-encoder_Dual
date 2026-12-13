@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(virtual_ac3_encoder LANGUAGES CXX)
+project(Project51 VERSION 1.0.0 LANGUAGES CXX)
 
 # Generate one consistent high-DPI waveform icon for both executables and the installer.
 if(WIN32)
@@ -11,7 +11,7 @@ if(WIN32)
     OUTPUT_QUIET
   )
   if(NOT VAC3_ICON_RESULT EQUAL 0)
-    message(FATAL_ERROR "Failed to generate the Virtual AC-3 Encoder application icon.")
+    message(FATAL_ERROR "Failed to generate the Project 5.1 application icon.")
   endif()
 endif()
 
@@ -109,7 +109,7 @@ if(MSVC)
 endif()
 # Version string (override from CI: -DVAC3_VERSION=0.1.0). Use a generated header so the
 # quoting survives the VS generator (embedded-quote compile defs don't).
-set(VAC3_VERSION "1.0.21" CACHE STRING "Engine version string")
+set(VAC3_VERSION "${PROJECT_VERSION}" CACHE STRING "Engine version string")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.h.in"
                "${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h" @ONLY)
 target_include_directories(engine PRIVATE
