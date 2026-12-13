@@ -601,9 +601,12 @@ void SpdifEncoder::ApplyProLogic2Upmix(AVFrame* target)
       const float rearDominance = std::clamp((-direction + 0.08f) / 0.92f, 0.0f, 1.0f);
       const float centerGain = frontDominance * std::clamp(
           (correlation + 0.15f) / 1.15f, 0.0f, 1.0f) * (1.0f - 0.88f * balance);
+      const float width = std::sqrt(std::clamp(
+          sideEnergy / (midEnergy + sideEnergy + 1.0e-12f), 0.0f, 1.0f));
       const float rearGain = std::clamp(
-          rearDominance * (0.82f - 0.28f * balance) +
-          0.20f * std::max(0.0f, -correlation), 0.0f, 0.92f);
+          0.12f + rearDominance * (0.72f - 0.22f * balance) +
+          0.18f * std::max(0.0f, -correlation) + 0.10f * width,
+          0.0f, 0.92f);
       pl2Steer_[band] += alphaSteer * (rearGain - pl2Steer_[band]);
 
       center += mid * (0.70710678f * centerGain);
