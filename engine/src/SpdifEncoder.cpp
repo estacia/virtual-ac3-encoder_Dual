@@ -1614,9 +1614,9 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       // Windows per-speaker test tone) as stereo program material. Matrix
       // difference decoding would otherwise send that single front channel
       // into both physical rear speakers.
-      const bool stereoFrontPairActive = IsEffectivelyStereo(
-          in, inputFrames, &hasDiscreteActivity,
-          detectionThreshold, false, true);
+      bool stereoFrontPairActive = false;
+      IsEffectivelyStereo(in, inputFrames, &hasDiscreteActivity,
+                          detectionThreshold, false, true, &stereoFrontPairActive);
 
       if (!timeDomainNativeLocked_)
       {
@@ -1654,6 +1654,9 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
           timeDomainNativeQuietFrames_ = 0;
         }
       }
+      // Keep the matrix route active during the 40 ms entry debounce when both
+      // front channels are present. A single detected rear burst must not bypass
+      // the debounce and immediately switch the encoder into native routing.
       stereoSource = !timeDomainNativeLocked_ && stereoFrontPairActive;
     }
     else if (!stereoSource)
@@ -1893,10 +1896,13 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
                                        bool* hasDiscreteActivity,
                                        double discreteRmsThreshold,
                                        bool applyNativeHold,
-                                       bool requireBothFrontChannels) const
+                                       bool requireBothFrontChannels,
+                                       bool* bothFrontChannelsActive) const
 {
   if (hasDiscreteActivity)
     *hasDiscreteActivity = false;
+  if (bothFrontChannelsActive)
+    *bothFrontChannelsActive = false;
   const int ch = inLayout_.nb_channels;
   if (ch <= 2)
     return true;
@@ -1972,6 +1978,11 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
   constexpr double kFrontActivityThreshold = 0.0005; // ~ -66 dBFS
   const double leftFrontRms = std::sqrt(leftFrontSumSq / inputFrames);
   const double rightFrontRms = std::sqrt(rightFrontSumSq / inputFrames);
+  const bool frontPairActive =
+      leftFrontRms >= kFrontActivityThreshold &&
+      rightFrontRms >= kFrontActivityThreshold;
+  if (bothFrontChannelsActive)
+    *bothFrontChannelsActive = frontPairActive;
   const bool discreteActive = discreteRms >= std::max(0.0, discreteRmsThreshold);
   if (hasDiscreteActivity)
     *hasDiscreteActivity = discreteActive;
@@ -1987,9 +1998,7 @@ bool SpdifEncoder::IsEffectivelyStereo(const uint8_t* in, int inputFrames,
     return false;
   }
 
-  if (requireBothFrontChannels &&
-      (leftFrontRms < kFrontActivityThreshold ||
-       rightFrontRms < kFrontActivityThreshold))
+  if (requireBothFrontChannels && !frontPairActive)
   {
     effectivelyStereo_ = false;
     return false;

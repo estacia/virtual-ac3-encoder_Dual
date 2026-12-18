@@ -1736,7 +1736,7 @@ if (DrawSectionCollapsingHeader(ControlIcon::Devices, "오디오 장치 및 출�
             if (g_upmixMode == 8)
                 ImGui::TextWrapped("FFT와 FIFO를 사용하지 않습니다. 별도 서라운드 채널이 감지되지 않으면 스테레오를 매트릭스로 확장하고, 네이티브 멀티채널은 그대로 유지합니다.");
             else if (g_upmixMode == 9)
-                ImGui::TextWrapped("4.1 / 4.0에서는 비전면 채널 RMS가 -66 dBFS 이상으로 40 ms 지속될 때 네이티브 5.1로 전환합니다. -72 dBFS 미만 상태가 250 ms 지속되면 스테레오 매트릭스로 복귀합니다.");
+                ImGui::TextWrapped("4.1 / 4.0에서는 비전면 채널 RMS가 -66 dBFS 이상으로 40 ms 지속될 때 네이티브 5.1로 전환합니다. 전환 대기 중에는 양쪽 Front가 활성화된 경우 매트릭스를 유지하며, -72 dBFS 미만 상태가 250 ms 지속되면 매트릭스로 복귀합니다.");
             else if (g_upmixMode == 10)
                 ImGui::TextWrapped("기존 매트릭스 + 네이티브 5.1 모드와 동일한 채널 감지·보호·4.1/4.0 라우팅을 사용하며, 스테레오 업믹스 계산만 FFmpeg surround 필터로 처리합니다. 네이티브 5.1 채널은 필터를 우회합니다.");
             else if (g_upmixMode == 11)

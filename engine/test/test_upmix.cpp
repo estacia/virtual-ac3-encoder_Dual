@@ -1422,7 +1422,7 @@ TEST_CASE("4.0 layout: brief transients and low-level channel leakage do not tri
     sampleBase += fpp;
     encode();
   }
-  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::TimeDomainMatrix);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
 
   // Real discrete programme material sustained for more than 40 ms selects native routing.
   for (int packet = 0; packet < 2; ++packet)
@@ -1447,7 +1447,7 @@ TEST_CASE("4.0 layout: brief transients and low-level channel leakage do not tri
     sampleBase += fpp;
     encode();
     if (packet == 0)
-      CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::TimeDomainMatrix);
+      CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
   }
   CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
 }

@@ -235,7 +235,8 @@ private:
                            bool* hasDiscreteActivity = nullptr,
                            double discreteRmsThreshold = 0.0005,
                            bool applyNativeHold = true,
-                           bool requireBothFrontChannels = false) const;
+                           bool requireBothFrontChannels = false,
+                           bool* bothFrontChannelsActive = nullptr) const;
   void ExtractStereo(const uint8_t* in, uint8_t* out, int inputFrames) const;
 
   mutable std::array<std::atomic<float>, 6> peakLevels_{};
