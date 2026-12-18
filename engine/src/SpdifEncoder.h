@@ -87,9 +87,9 @@ public:
   // - DualStereo: copies FL->SL and FR->SR for stereo content; native multichannel passes through.
   // - 4.1 layout folds native Center 50% into both fronts while preserving native LFE.
   // - 4.0 layout folds both native Center and LFE 50% into both fronts.
-  //   TimeDomainNative51 matrix-upmixes stereo in a multichannel endpoint, switches to
-  //   native SL/SR immediately when discrete audio appears, and returns to matrix after
-  //   250 ms of continuous discrete-channel silence. Native SL/SR are never modified.
+  //   In 4.1/4.0, TimeDomainNative51 requires 40 ms of continuous discrete-channel RMS
+  //   >= -66 dBFS to enter native routing; it remains native above -72 dBFS and returns
+  //   to matrix after 250 ms of quiet. Native SL/SR are never modified once selected.
   enum class Upmix
   {
     Off,
@@ -265,7 +265,8 @@ private:
   bool             steeredUpmixer_ = false; // Any low-latency custom matrix/ambience upmixer
   bool             adaptiveMatrixActive_ = false;
   bool             adaptiveMatrixNativeBypassed_ = false;
-  bool             timeDomainNativeLocked_ = false; // current native route in 4.0 TimeDomainNative51
+  bool             timeDomainNativeLocked_ = false; // current native route in 4.1/4.0 TimeDomainNative51
+  int              timeDomainNativeEnterFrames_ = 0; // sustained above-threshold frames required to enter native
   int              timeDomainNativeQuietFrames_ = 0; // continuous quiet frames before returning to matrix
   bool             timeDomainMatrixDetected_ = false;
   bool             timeDomainMatrixApplied_ = false;

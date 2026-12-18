@@ -939,6 +939,7 @@ bool SpdifEncoder::Init(const Params& p)
   adaptiveMatrixActive_ = false;
   adaptiveMatrixNativeBypassed_ = false;
   timeDomainNativeLocked_ = false;
+  timeDomainNativeEnterFrames_ = 0;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
@@ -1079,6 +1080,7 @@ void SpdifEncoder::Close()
   adaptiveMatrixNativeBypassed_ = false;
   ResetSteeredUpmixState();
   timeDomainNativeLocked_ = false;
+  timeDomainNativeEnterFrames_ = 0;
   timeDomainNativeQuietFrames_ = 0;
   timeDomainMatrixDetected_ = false;
   timeDomainMatrixApplied_ = false;
@@ -1584,12 +1586,12 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
   {
     if (!convertDirect(swr_)) return -1;
 
-    // In centerless + Native 5.1 mode, route selection is reversible and uses
-    // asymmetric thresholds plus a short quiet debounce:
-    //   - enter native immediately at -80 dBFS discrete RMS;
-    //   - remain native while discrete audio is above -86 dBFS;
+    // In centerless + Native 5.1 mode, require sustained, meaningful discrete-channel
+    // activity before switching away from stereo matrix-upmix:
+    //   - enter native after 40 ms continuously above -66 dBFS discrete RMS;
+    //   - remain native while discrete audio is above -72 dBFS;
     //   - return to stereo matrix after 250 ms of continuous quiet.
-    // This replaces the previous one-way latch / 3-second detector hold.
+    // This rejects brief channel leakage/transients while preserving real 5.1 material.
     // The native branch folds the missing Center into FL/FR; 4.0 additionally folds LFE.
     // Native SL/SR always pass through untouched.
     const bool nativeAutoMode =
@@ -1598,8 +1600,11 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
     bool stereoSource = (inLayout_.nb_channels <= 2);
     if (nativeAutoMode)
     {
-      constexpr double kNativeEnterRms = 0.0001;  // -80 dBFS
-      constexpr double kNativeExitRms = 0.00005;  // -86 dBFS
+      // Reject low-level channel leakage and brief transients before selecting native 5.1.
+      // The RMS is averaged across all non-front channels (Center, LFE, and surrounds).
+      constexpr double kNativeEnterRms = 0.0005;  // -66 dBFS
+      constexpr double kNativeExitRms = 0.00025;  // -72 dBFS
+      constexpr int kNativeEnterMs = 40;          // sustained activity required to enter native mode
       constexpr int kQuietReturnMs = 250;
 
       bool hasDiscreteActivity = false;
@@ -1617,8 +1622,21 @@ int SpdifEncoder::EncodeChunk(const uint8_t* in, int inputFrames,
       {
         if (hasDiscreteActivity)
         {
-          timeDomainNativeLocked_ = true;
-          timeDomainNativeQuietFrames_ = 0;
+          timeDomainNativeEnterFrames_ = std::min(
+              sampleRate_ * kNativeEnterMs / 1000,
+              timeDomainNativeEnterFrames_ + inputFrames);
+          if (timeDomainNativeEnterFrames_ >= sampleRate_ * kNativeEnterMs / 1000)
+          {
+            timeDomainNativeLocked_ = true;
+            timeDomainNativeEnterFrames_ = 0;
+            timeDomainNativeQuietFrames_ = 0;
+          }
+        }
+        else
+        {
+          // Entry requires uninterrupted above-threshold activity. A brief click,
+          // crosstalk burst, or isolated channel transient cannot latch native mode.
+          timeDomainNativeEnterFrames_ = 0;
         }
       }
       else if (hasDiscreteActivity)
