@@ -1397,7 +1397,7 @@ TEST_CASE("4.0 layout: brief transients and low-level channel leakage do not tri
   }
   sampleBase += fpp;
   encode();
-  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::TimeDomainMatrix);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterlessUpmix);
 
   // Sustained low-level leakage across every discrete channel remains below -66 dBFS.
   for (int packet = 0; packet < 12; ++packet)
@@ -1449,7 +1449,7 @@ TEST_CASE("4.0 layout: brief transients and low-level channel leakage do not tri
     if (packet == 0)
       CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::TimeDomainMatrix);
   }
-  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::TimeDomainNativeBypass);
+  CHECK(enc.GetFilterStatus() == SpdifEncoder::FilterStatus::SpeakerLayoutCenterFoldDown);
 }
 
 TEST_CASE("4.0 layout: native 5.1 returns to stereo matrix after 250 ms of discrete-channel silence")
